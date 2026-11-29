@@ -33,6 +33,7 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
 
 
   const validateDatasetsWithBackend = useDatasetStore((s) => s.validateDatasetsWithBackend);
+  const resumeProcessingDatasets = useDatasetStore((s) => s.resumeProcessingDatasets);
   const validateExperimentsWithBackend = useExperimentsStore((s) => s.validateExperimentsWithBackend);
   const resetDatasetState = useDatasetStore((s) => s.resetDatasetState);
   const resetPipeline = usePipelineStore((s) => s.resetPipeline);
@@ -129,6 +130,9 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
         onRestored?.(WorkspaceView.UPLOAD);
         return;
       }
+
+      // Resume polling for any PROCESSING datasets that were persisted across reload
+      await resumeProcessingDatasets();
 
       setPhase(BootstrapPhase.RESTORING);
 

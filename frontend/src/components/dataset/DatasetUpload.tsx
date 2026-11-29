@@ -18,6 +18,7 @@ const DatasetUpload: React.FC = () => {
   const [isDownloadingSamples, setIsDownloadingSamples] = useState(false);
 
   const isUploadInProgress = datasets.some((item) => item.status === DatasetUploadStatus.UPLOADING);
+  const isProcessingInProgress = datasets.some((item) => item.status === DatasetUploadStatus.PROCESSING);
   const isSampleDownloadInProgress = datasets.some((item) => item.status === DatasetUploadStatus.DOWNLOADING);
 
   useEffect(() => {
@@ -95,12 +96,18 @@ const DatasetUpload: React.FC = () => {
           </Link>
         </Box>
 
-        {(isUploadInProgress || isSampleDownloadInProgress) && (
+        {isUploadInProgress || isSampleDownloadInProgress ? (
           <Alert severity="warning" sx={{ '& .MuiAlert-message': { fontSize: '0.875rem' } }}>
             <strong>Don't close or refresh this tab.</strong> Your upload is in progress.
             Closing the browser tab will cancel the upload and you'll need to re-upload the file.
           </Alert>
-        )}
+        ) : null}
+        {isProcessingInProgress ? (
+          <Alert severity="info" sx={{ '& .MuiAlert-message': { fontSize: '0.875rem' } }}>
+            <strong>Validating your dataset.</strong> You can continue once it's done. It's safe to refresh
+            or come back later — your progress is saved.
+          </Alert>
+        ) : null}
 
         <DatasetUploadTable
           items={datasets}

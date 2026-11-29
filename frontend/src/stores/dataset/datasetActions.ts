@@ -316,6 +316,24 @@ export const validateDatasetsWithBackend = async (
 };
 
 /**
+ * Resume polling for PROCESSING datasets that were persisted across reload.
+ */
+export async function resumeProcessingDatasets(
+  get: () => DatasetStore,
+  set: (partial: Partial<DatasetStoreState> | ((prev: DatasetStoreState) => Partial<DatasetStoreState>)) => void,
+): Promise<void> {
+  const { datasets } = get();
+  const processingDatasets = datasets.filter(
+    (d) => d.status === DatasetUploadStatus.PROCESSING && d.datasetId !== null,
+  );
+
+  for (const item of processingDatasets) {
+    const datasetId = item.datasetId as string;
+    void pollDatasetStatus(item.id, datasetId, get, set);
+  }
+};
+
+/**
  * Create the initial set of actions for the dataset store.
  */
 export const createDatasetActions = (
@@ -405,6 +423,8 @@ export const createDatasetActions = (
   },
 
   validateDatasetsWithBackend: () => validateDatasetsWithBackend(get, set),
+
+  resumeProcessingDatasets: () => resumeProcessingDatasets(get, set),
 
   isDatasetReady: () => {
     return get().datasets.some((d) => d.status === DatasetUploadStatus.SUCCESS && d.datasetId !== null);

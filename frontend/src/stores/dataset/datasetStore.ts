@@ -44,6 +44,7 @@ export const useDatasetStore = create<DatasetStore>()(
         updateUploadedDatasetName: actions.updateUploadedDatasetName as DatasetStore['updateUploadedDatasetName'],
         removeDatasetById: actions.removeDatasetById as DatasetStore['removeDatasetById'],
         validateDatasetsWithBackend: actions.validateDatasetsWithBackend as DatasetStore['validateDatasetsWithBackend'],
+        resumeProcessingDatasets: actions.resumeProcessingDatasets as DatasetStore['resumeProcessingDatasets'],
         isDatasetReady: actions.isDatasetReady as DatasetStore['isDatasetReady'],
         resetDatasetState: actions.resetDatasetState as DatasetStore['resetDatasetState'],
         downloadSampleDatasets: actions.downloadSampleDatasets as DatasetStore['downloadSampleDatasets'],
@@ -54,7 +55,9 @@ export const useDatasetStore = create<DatasetStore>()(
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         uploadId: state.uploadId,
-        datasets: state.datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS),
+        datasets: state.datasets.filter(
+          (d) => d.status === DatasetUploadStatus.SUCCESS || d.status === DatasetUploadStatus.PROCESSING
+        ),
       }),
     }
   )

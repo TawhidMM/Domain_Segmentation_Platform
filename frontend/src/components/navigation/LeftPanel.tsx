@@ -5,11 +5,20 @@ import { useApp } from '@/context/AppContext';
 import { useDatasetStore } from '@/stores/dataset';
 import { useUIStore } from '@/stores/ui/uiStore.ts';
 import { useComparisonStore } from '@/stores/comparison';
-import { ExperimentStatus, WorkspaceView } from '@/types';
+import { ExperimentStatus, WorkspaceView, DatasetUploadStatus } from '@/types';
 import ExperimentsList from './ExperimentsList';
+
+/**
+ * Returns true when every dataset present is in SUCCESS state.
+ * Used to gate actions that require all uploads/validations to be complete.
+ */
+export function areAllDatasetsSuccessful(datasets: Array<{ status: DatasetUploadStatus }>): boolean {
+  return datasets.length > 0 && datasets.every((d) => d.status === DatasetUploadStatus.SUCCESS);
+}
 
 const LeftPanel: React.FC = () => {
   const isDatasetReady = useDatasetStore((state) => state.isDatasetReady);
+  const datasets = useDatasetStore((state) => state.datasets);
   const { startNewExperiment, experiments } = useApp();
   const count = useComparisonStore((state) => state.basket.length);
 
@@ -122,7 +131,7 @@ const LeftPanel: React.FC = () => {
             fullWidth
             startIcon={<Add />}
             onClick={startNewExperiment}
-            disabled={!isDatasetReady()}
+            disabled={!areAllDatasetsSuccessful(datasets)}
             sx={{
               py: 1,
               fontSize: '0.8125rem',

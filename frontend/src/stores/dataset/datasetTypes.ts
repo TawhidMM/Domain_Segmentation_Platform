@@ -15,6 +15,7 @@ export interface DatasetStoreActions {
   updateUploadedDatasetName: (datasetId: string, datasetName: string) => void;
   removeDatasetById: (datasetId: string) => void;
   validateDatasetsWithBackend: () => Promise<boolean>;
+  resumeProcessingDatasets: () => Promise<void>;
   isDatasetReady: () => boolean;
   resetDatasetState: () => void;
   downloadSampleDatasets: (technology: string) => Promise<void>;
