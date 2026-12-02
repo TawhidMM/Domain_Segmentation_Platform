@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from typing import Optional
 from uuid import uuid4
 
@@ -13,13 +14,19 @@ from app.core.sample_datasets import SAMPLE_DATASETS
 from app.core.storage_space import DatasetSpace
 from app.core.workspace import RunContext
 from app.dataset import get_data_reader
+from app.exceptions.dataset_validation_exception import DatasetValidationError
+from app.models.dataset import DatasetTechnology
 from app.repositories.dataset_repository import get_valid_dataset_ids, get_dataset_by_id
 from app.schemas.dataset import (
     DownloadPhase,
     DownloadProgressRequest,
     DownloadProgressResponse,
     SampleDownloadRequest,
-    UpdateDatasetNameRequest, DataSetRequest, DataSetRequests,
+    UpdateDatasetNameRequest,
+    DataSetRequest,
+    DataSetRequests,
+    ValidateStructureRequest,
+    ValidateStructureResponse,
 )
 from app.services import spatial_data_service
 from app.services.dataset_service import create_dataset, delete_dataset, update_dataset_name
@@ -44,6 +51,22 @@ async def get_dataset_status(
         "status": dataset.status.value,
         "error": dataset.error_message,
     }
+
+
+@router.post("/validate-structure", response_model=ValidateStructureResponse)
+async def validate_structure(
+    request: ValidateStructureRequest,
+) -> ValidateStructureResponse:
+   
+    try:
+        technology = DatasetTechnology(request.technology)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Unsupported technology: {request.technology}")
+
+    dataset_reader = get_data_reader(technology, Path("/tmp"))
+    errors = dataset_reader.validate_entry_names(request.entry_names)
+
+    return ValidateStructureResponse(valid=len(errors) == 0, errors=errors)
 
 
 @router.post("/download-progress", response_model=DownloadProgressResponse)

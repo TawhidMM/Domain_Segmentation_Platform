@@ -16,6 +16,16 @@ class SpatialDataReader(ABC):
     def __init__(self, dataset_dir: Path):
         self.dataset_dir = dataset_dir
 
+
+    @classmethod
+    @abstractmethod
+    def validate_entry_names(cls, entry_names: list[str]) -> list[str]:
+        pass
+
+    @abstractmethod
+    def validate_layout(self) -> None:
+        pass
+
     @abstractmethod
     def validate(self) -> None:
         pass

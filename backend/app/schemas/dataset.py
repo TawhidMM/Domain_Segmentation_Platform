@@ -54,3 +54,13 @@ class DatasetConfigRequest(BaseModel):
     dataset_id: str = Field(min_length=1)
     params: Dict[str, Any] = Field(min_length=1)
     annotation_id: Optional[str] = None
+
+
+class ValidateStructureRequest(BaseModel):
+    technology: str
+    entry_names: List[str]
+
+
+class ValidateStructureResponse(BaseModel):
+    valid: bool
+    errors: List[str] = Field(default_factory=list)
