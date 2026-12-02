@@ -56,6 +56,7 @@ interface ConfigurationPanelProps {
   isSubmitting: boolean;
   onSelectedDatasetChange: (value: string) => void;
   onFileSelect: (files: File[]) => void;
+  onFileRejected?: (file: File, reason: string) => void;
 }
 
 interface StickyActionsFooterProps {
@@ -78,6 +79,7 @@ const ResultConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
   isSubmitting,
   onSelectedDatasetChange,
   onFileSelect,
+  onFileRejected,
 }) => {
   const uploaderDisabled = !uploaderEnabled || !selectedDatasetId;
   const uploaderInteractionLocked = isSubmitting;
@@ -156,6 +158,7 @@ const ResultConfigurationPanel: React.FC<ConfigurationPanelProps> = ({
           multiple={false}
           uploadedFiles={uploadedFiles}
           onFileSelect={onFileSelect}
+          onFileRejected={onFileRejected}
         />
       </Box>
     </Stack>
@@ -358,20 +361,6 @@ const ImportResultsTrack: React.FC<ImportResultsTrackProps> = ({ availableDatase
         return;
       }
 
-      if (!/\.zip$/i.test(file.name)) {
-        setSelectedFile(null);
-        setUploadedFiles([
-          {
-            id: uuid4(),
-            name: file.name,
-            uploadProgress: 0,
-            status: DatasetUploadStatus.ERROR,
-            error: 'Only .zip files are supported.',
-          },
-        ]);
-        return;
-      }
-
       setSelectedFile(file);
       setSubmitFeedback(null);
       setUploadedFiles([
@@ -540,6 +529,18 @@ const ImportResultsTrack: React.FC<ImportResultsTrackProps> = ({ availableDatase
             isSubmitting={isSubmitting}
             onSelectedDatasetChange={setSelectedDatasetId}
             onFileSelect={handleFileSelect}
+            onFileRejected={(file, reason) => {
+              setSelectedFile(null);
+              setUploadedFiles([
+                {
+                  id: uuid4(),
+                  name: file.name,
+                  uploadProgress: 0,
+                  status: DatasetUploadStatus.ERROR,
+                  error: reason,
+                },
+              ]);
+            }}
           />
 
           <Divider sx={{ borderStyle: 'dashed', my: 3 }} />

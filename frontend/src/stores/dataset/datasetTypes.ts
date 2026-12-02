@@ -8,6 +8,7 @@ export type DatasetStoreState = {
 
 export interface DatasetStoreActions {
   uploadDataset: (files: File[]) => void;
+  addFailedDataset: (file: File, reason: string) => void;
   retryUpload: (queueItemId: string) => void;
   updateDatasetName: (datasetId: string, datasetName: string) => void;
   removeUploadedDataset: (idOrDatasetId: string) => void;

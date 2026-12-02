@@ -80,6 +80,22 @@ export async function downloadSampleDatasets(
 }
 
 
+export interface ValidateStructureResponse {
+  valid: boolean;
+  errors: string[];
+}
+
+export async function validateZipStructure(
+  technology: string,
+  entryNames: string[]
+): Promise<ValidateStructureResponse> {
+  const response = await axios.post<ValidateStructureResponse>(
+    "/datasets/validate-structure",
+    { technology, entry_names: entryNames }
+  );
+  return response.data;
+}
+
 export interface DownloadProgressResponse {
   dataset_id: string;
   phase: DownloadPhase;

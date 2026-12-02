@@ -11,6 +11,7 @@ import { DatasetUploadStatus } from '@/types';
 const DatasetUpload: React.FC = () => {
   const datasets = useDatasetStore((state) => state.datasets);
   const uploadDataset = useDatasetStore((state) => state.uploadDataset);
+  const addFailedDataset = useDatasetStore((state) => state.addFailedDataset);
   const retryUpload = useDatasetStore((state) => state.retryUpload);
   const removeUploadedDataset = useDatasetStore((state) => state.removeUploadedDataset);
   const updateDatasetName = useDatasetStore((state) => state.updateDatasetName);
@@ -48,10 +49,12 @@ const DatasetUpload: React.FC = () => {
           title="Spatial Transcriptomics Dataset"
           description="Upload your spatial transcriptomics dataset in correct format."
           acceptedFormats={['.zip']}
+          technology={DatasetTechnology.VISIUM}
           multiple
           required
           readOnly={false}
           onFileSelect={uploadDataset}
+          onFileRejected={(file, reason) => addFailedDataset(file, reason)}
         />
 
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 1 }}>

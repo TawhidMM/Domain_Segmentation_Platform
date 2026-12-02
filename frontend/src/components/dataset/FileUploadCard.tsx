@@ -2,6 +2,8 @@ import React, { useCallback } from 'react';
 import { Box, Typography, Paper, Chip } from '@mui/material';
 import { CloudUpload, Lock } from '@mui/icons-material';
 import { DatasetUploadStatus } from '@/types';
+import { getZipEntryNames } from '@/lib/zipUtils';
+import { validateZipStructure } from '@/services/uploadService';
 
 interface FileUploadCardProps {
   title: string;
@@ -11,6 +13,7 @@ interface FileUploadCardProps {
   disabled?: boolean;
   readOnly?: boolean;
   multiple?: boolean;
+  technology?: string;
   uploadedFiles?: {
     id: string;
     name: string;
@@ -19,6 +22,7 @@ interface FileUploadCardProps {
     error?: string;
   }[];
   onFileSelect: (files: File[]) => void;
+  onFileRejected?: (file: File, reason: string) => void;
 }
 
 const FileUploadCard: React.FC<FileUploadCardProps> = ({
@@ -29,31 +33,79 @@ const FileUploadCard: React.FC<FileUploadCardProps> = ({
   disabled = false,
   readOnly = false,
   multiple = false,
+  technology,
   onFileSelect,
+  onFileRejected,
 }) => {
   const interactive = !disabled && !readOnly;
 
+  const isZip = (file: File) =>
+    acceptedFormats.some((fmt) => file.name.toLowerCase().endsWith(fmt.toLowerCase()));
+
+  const validateFiles = useCallback(
+    async (files: File[]) => {
+      const accepted: File[] = [];
+      const rejected: { file: File; reason: string }[] = [];
+
+      for (const file of files) {
+        if (!isZip(file)) {
+          rejected.push({
+            file,
+            reason: `Only ${acceptedFormats.join(", ")} files are supported.`,
+          });
+          continue;
+        }
+
+        if (file.name.toLowerCase().endsWith(".zip") && technology) {
+          try {
+            const entryNames = await getZipEntryNames(file);
+            const result = await validateZipStructure(technology, entryNames);
+            if (!result.valid) {
+              rejected.push({ file, reason: result.errors.join(". ") });
+              continue;
+            }
+          } catch {
+        
+          }
+        }
+
+        accepted.push(file);
+      }
+
+      return { accepted, rejected };
+    },
+    [acceptedFormats, technology]
+  );
+
   const handleDrop = useCallback(
-    (e: React.DragEvent) => {
+    async (e: React.DragEvent) => {
       e.preventDefault();
       if (!interactive) return;
       const droppedFiles = Array.from(e.dataTransfer.files);
       if (droppedFiles.length > 0) {
-        onFileSelect(droppedFiles);
+        const { accepted, rejected } = await validateFiles(droppedFiles);
+        rejected.forEach(({ file, reason }) => onFileRejected?.(file, reason));
+        if (accepted.length > 0) {
+          onFileSelect(accepted);
+        }
       }
     },
-    [interactive, onFileSelect]
+    [interactive, validateFiles, onFileRejected, onFileSelect]
   );
 
   const handleFileInput = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
       const selectedFiles = e.target.files ? Array.from(e.target.files) : [];
       if (selectedFiles.length > 0) {
-        onFileSelect(selectedFiles);
+        const { accepted, rejected } = await validateFiles(selectedFiles);
+        rejected.forEach(({ file, reason }) => onFileRejected?.(file, reason));
+        if (accepted.length > 0) {
+          onFileSelect(accepted);
+        }
       }
-      e.target.value = '';
+      e.target.value = "";
     },
-    [onFileSelect]
+    [validateFiles, onFileRejected, onFileSelect]
   );
 
   return (

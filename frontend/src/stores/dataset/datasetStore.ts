@@ -37,6 +37,7 @@ export const useDatasetStore = create<DatasetStore>()(
       return {
         ...initialState,
         uploadDataset: wrappedUploadDataset,
+        addFailedDataset: actions.addFailedDataset as DatasetStore['addFailedDataset'],
         retryUpload: wrappedRetryUpload,
         updateDatasetName: actions.updateDatasetName as DatasetStore['updateDatasetName'],
         removeUploadedDataset: actions.removeUploadedDataset as DatasetStore['removeUploadedDataset'],

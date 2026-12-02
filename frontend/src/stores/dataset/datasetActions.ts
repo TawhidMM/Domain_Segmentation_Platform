@@ -359,6 +359,23 @@ export const createDatasetActions = (
     }));
   },
 
+  addFailedDataset: (file: File, reason: string) => {
+    const item: DatasetItem = {
+      id: uuid4(),
+      file,
+      fileName: file.name,
+      datasetName: getDatasetNameFromFile(file.name),
+      datasetId: null,
+      size: file.size,
+      uploadProgress: 0,
+      status: DatasetUploadStatus.ERROR,
+      error: reason,
+    };
+    set((prev) => ({
+      datasets: [...prev.datasets, item],
+    }));
+  },
+
   retryUpload: (queueItemId: string) => {
     set((prev) => ({
       datasets: prev.datasets.map((item) =>
