@@ -93,52 +93,22 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
     try {
       setPhase(BootstrapPhase.VALIDATING);
 
-      const datasetsAfterHydration = useDatasetStore.getState().datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS);
-
-      if (!datasetsAfterHydration || datasetsAfterHydration.length === 0) {
-        resetBuilderState();
-        useExperimentsStore.getState().resetExperiments();
-        useComparisonStore.getState().clear();
-        setPhase(BootstrapPhase.COMPLETED);
-        onRestored?.(WorkspaceView.UPLOAD);
-        return;
-      }
-
       const valid = await validateDatasetsWithBackend();
-
-      if (!valid) {
-        resetDatasetState();
-        resetBuilderState();
-        useExperimentsStore.getState().resetExperiments();
-        useComparisonStore.getState().clear();
-        useImportResultsStore.getState().resetImportResults();
-        useUIStore.getState().resetUIState();
-        setPhase(BootstrapPhase.COMPLETED);
-        onRestored?.(WorkspaceView.UPLOAD);
-        return;
-      }
-
-      const remaining = useDatasetStore.getState().datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS);
-
-      if (!remaining || remaining.length === 0) {
-        resetBuilderState();
-        useExperimentsStore.getState().resetExperiments();
-        useComparisonStore.getState().clear();
-        useImportResultsStore.getState().resetImportResults();
-        useUIStore.getState().resetUIState();
-        setPhase(BootstrapPhase.COMPLETED);
-        onRestored?.(WorkspaceView.UPLOAD);
-        return;
-      }
 
       // Resume polling for any PROCESSING datasets that were persisted across reload
       await resumeProcessingDatasets();
 
+      const survivingDatasets = useDatasetStore.getState().datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS);
+      const validDatasetIds = new Set(
+        survivingDatasets.map((d) => d.datasetId).filter((id): id is string => id !== null)
+      );
+
       setPhase(BootstrapPhase.RESTORING);
 
-      // Validate experiments against backend
-      const experimentValidation = await validateExperimentsWithBackend();
-      const validDatasetIds = new Set(useDatasetStore.getState().datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS).map((d) => d.datasetId));
+      // Validate experiments against backend.
+      // Submitted experiments (with experimentId + accessToken) that are still valid on the server
+      // are always kept — even if their datasets were removed locally or expired.
+      const experimentValidation = await validateExperimentsWithBackend(validDatasetIds);
 
       if (experimentValidation.removedSubmitted > 0 || experimentValidation.removedUnsubmitted > 0) {
         const parts: string[] = [];
@@ -212,7 +182,6 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
       console.error('[Bootstrap] Workspace restoration failed:', err);
       resetDatasetState();
       resetBuilderState();
-      useExperimentsStore.getState().resetExperiments();
       useImportResultsStore.getState().resetImportResults();
       useUIStore.getState().resetUIState();
       useBootstrapStore.getState().setError(

@@ -306,10 +306,9 @@ export const validateDatasetsWithBackend = async (
     return true;
   } catch (error) {
     console.error('Failed to validate workspace datasets:', error);
-    set({ datasets: [] });
 
     if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-      window.alert('Unable to sync your session with the server. Resetting workspace to avoid corrupt data entries.');
+      window.alert('Unable to sync your session with the server. Keeping your local workspace state.');
     }
     return false;
   }

@@ -6,6 +6,7 @@ import { ExperimentStatus } from '@/types';
 export const validateExperimentsWithBackend = async (
   get: () => ExperimentsStore,
   set: (partial: Partial<ExperimentsStore> | ((prev: ExperimentsStore) => Partial<ExperimentsStore>)) => void,
+  validDatasetIds: Set<string> = new Set(),
 ): Promise<{ removedSubmitted: number; removedUnsubmitted: number }> => {
 
   const state = get();
@@ -13,28 +14,37 @@ export const validateExperimentsWithBackend = async (
     (e) => e.experimentId && e.accessToken
   );
 
-  if (submittedExperiments.length === 0) return { removedSubmitted: 0, removedUnsubmitted: 0 };
-
   try {
-    const backendPairs = submittedExperiments.map((e) => ({
-      experiment_id: e.experimentId!,
-      token: e.accessToken!,
-    }));
-    const validIds = await checkExperimentsExistence(backendPairs);
-    const validIdSet = new Set(validIds);
+    // Remove submitted experiments that are no longer valid on the backend.
+    // Submitted experiments still valid on the server are always kept — even if
+    // their datasets were removed locally or expired.
+    let removedSubmitted = 0;
+    let survivingExperiments = state.experiments;
 
-    const prunedSubmitted = submittedExperiments.filter((e) => !validIdSet.has(e.experimentId!));
-    const survivingExperiments = state.experiments.filter((e) => !e.experimentId || validIdSet.has(e.experimentId!));
+    if (submittedExperiments.length > 0) {
+      const backendPairs = submittedExperiments.map((e) => ({
+        experiment_id: e.experimentId!,
+        token: e.accessToken!,
+      }));
+      const validIds = await checkExperimentsExistence(backendPairs);
+      const validIdSet = new Set(validIds);
 
-    // Also remove unsubmitted experiments whose datasetIds reference pruned (expired) datasets
-    const survivingDatasetIds = new Set(
-      survivingExperiments.flatMap((e) => e.datasetIds)
-    );
+      removedSubmitted = submittedExperiments.filter(
+        (e) => !validIdSet.has(e.experimentId!)
+      ).length;
+      survivingExperiments = state.experiments.filter(
+        (e) => !e.experimentId || validIdSet.has(e.experimentId!)
+      );
+    }
+
+    // Remove unsubmitted experiments whose datasetIds reference expired datasets.
+    // validDatasetIds comes from the actual surviving datasets in the dataset store,
+    // so this check is no longer self-referential.
     const prunedUnsubmitted = survivingExperiments.filter(
-      (e) => e.status === ExperimentStatus.NOT_SUBMITTED && e.datasetIds.some((id) => !survivingDatasetIds.has(id))
+      (e) => e.status === ExperimentStatus.NOT_SUBMITTED && e.datasetIds.some((id) => !validDatasetIds.has(id))
     );
     const finalExperiments = survivingExperiments.filter(
-      (e) => !(e.status === ExperimentStatus.NOT_SUBMITTED && e.datasetIds.some((id) => !survivingDatasetIds.has(id)))
+      (e) => !(e.status === ExperimentStatus.NOT_SUBMITTED && e.datasetIds.some((id) => !validDatasetIds.has(id)))
     );
 
     const nextActiveId = state.activeExperimentId && finalExperiments.some((e) => e.id === state.activeExperimentId)
@@ -47,7 +57,7 @@ export const validateExperimentsWithBackend = async (
     }));
 
     return {
-      removedSubmitted: prunedSubmitted.length,
+      removedSubmitted,
       removedUnsubmitted: prunedUnsubmitted.length,
     };
   } catch (error) {

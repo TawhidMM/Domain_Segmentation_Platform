@@ -26,7 +26,7 @@ export interface ExperimentsActions {
   ) => void;
   setExperimentAnnotation: (experimentId: string, datasetId: string, annotationId: string | null) => void;
   resetExperiments: () => void;
-  validateExperimentsWithBackend: () => Promise<{ removedSubmitted: number; removedUnsubmitted: number }>;
+  validateExperimentsWithBackend: (validDatasetIds?: Set<string>) => Promise<{ removedSubmitted: number; removedUnsubmitted: number }>;
 }
 
 export type ExperimentsStore = ExperimentsState & ExperimentsActions;
@@ -243,7 +243,7 @@ export const useExperimentsStore = create<ExperimentsStore>()(
         },
 
         resetExperiments: () => set({ experiments: [], activeExperimentId: null }),
-        validateExperimentsWithBackend: () => validateExperimentsWithBackend(get, set),
+        validateExperimentsWithBackend: (validDatasetIds?: Set<string>) => validateExperimentsWithBackend(get, set, validDatasetIds),
       };
 
       return {
