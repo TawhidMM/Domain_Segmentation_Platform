@@ -17,20 +17,17 @@ export interface DatasetItem {
   error?: string;
 }
 
-export interface ParameterValue {
-  [key: string]: number | string | boolean;
-}
+export type ParamValues = Record<string, unknown>;
+
+export type DatasetParams = Record<string, ParamValues>;
 
 export interface Experiment {
   id: string;
   toolId: string;
   experimentName: string;
   datasetIds: string[];
-  requirements?: ToolRequirements;
   experimentId?: string;
   accessToken?: string;
-  parameters: ParameterValue;
-  numberOfRuns: number;
   seedList: number[];
   status: ExperimentStatus;
   createdAt: Date;
@@ -38,7 +35,7 @@ export interface Experiment {
   result: ExperimentResult | null;
   metrics?: ExperimentMetrics | null;
   runs?: Run[];
-  datasetParams?: Record<string, Record<string, unknown>>;
+  datasetParams: DatasetParams;
   annotationIds?: Record<string, string>;
   toolSchema?: ToolSchema;
 }

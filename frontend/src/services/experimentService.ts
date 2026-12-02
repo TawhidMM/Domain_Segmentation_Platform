@@ -10,8 +10,42 @@ import {
   ComparisonDatasetsResponse,
   RunLogsResponse,
 } from '@/types';
+import type { Experiment, ParamValues } from '@/types';
+import { getSubmitParams } from '@/utils/experimentParams';
 import { DomainComparisonResponse } from '@/components/visualization/domainComparison/types';
 import { JobSubmissionResponse, ExperimentSubmitResponse } from '@/types';
+
+export interface ExperimentSubmitPayload {
+  dataset_configs: Array<{
+    dataset_id: string;
+    params: ParamValues;
+    annotation_id?: string;
+  }>;
+  tool_id: string;
+  experiment_name: string;
+  seed_list: number[];
+}
+
+export function buildExperimentSubmitPayload(experiment: Experiment): ExperimentSubmitPayload {
+  return {
+    dataset_configs: experiment.datasetIds.map((datasetId) => ({
+      dataset_id: datasetId,
+      params: getSubmitParams(experiment.toolSchema, experiment.datasetParams, datasetId),
+      annotation_id: experiment.annotationIds?.[datasetId] ?? undefined,
+    })),
+    tool_id: experiment.toolId,
+    experiment_name: experiment.experimentName,
+    seed_list: experiment.seedList,
+  };
+}
+
+export async function submitExperiment(experiment: Experiment): Promise<ExperimentSubmitResponse> {
+  const res = await axios.post<ExperimentSubmitResponse>(
+    '/experiments/submit',
+    buildExperimentSubmitPayload(experiment),
+  );
+  return res.data;
+}
 
 export interface OverlayDomainMapSpot {
   spot_id: string;

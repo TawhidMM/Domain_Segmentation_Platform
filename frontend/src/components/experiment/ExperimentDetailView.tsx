@@ -3,6 +3,7 @@ import { Box, Typography, Button, Chip, IconButton, Tooltip } from '@mui/materia
 import { Refresh, ArrowBack } from '@mui/icons-material';
 import { useApp } from '@/context/AppContext';
 import { Experiment, countRunsByStatus, ExperimentStatus } from '@/types';
+import { toast } from 'sonner';
 import SubmitModal from '@/components/modals/SubmitModal';
 import DatasetAnnotationPanel from './DatasetAnnotationPanel';
 import ExperimentMonitoringPanel from './ExperimentMonitoringPanel';
@@ -18,32 +19,41 @@ interface ExperimentDetailViewProps {
 const ExperimentDetailView: React.FC<ExperimentDetailViewProps> = ({ experiment }) => {
   const {
     experiments,
-    setSelectedDatasetIds,
     setActiveExperiment,
   } = useApp();
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
   const [paramsDialogOpen, setParamsDialogOpen] = useState(false);
-  const [paramsDialogDataset, setParamsDialogDataset] = useState<{ id: string; name: string; params: Record<string, unknown> } | null>(null);
+  const [paramsDialogDataset, setParamsDialogDataset] = useState<{
+    id: string;
+    name: string;
+    params: Record<string, unknown>;
+    modifiedParamKeys: string[];
+  } | null>(null);
 
   const unsubmittedExperiments = experiments.filter((e) => e.status === ExperimentStatus.NOT_SUBMITTED);
   const unsubmittedCount = unsubmittedExperiments.length;
   const readyCount = unsubmittedExperiments.filter((e) => isExperimentReadyToSubmit(e)).length;
 
-  const handleViewParams = useCallback((datasetId: string, datasetName: string, params: Record<string, unknown>) => {
-    setParamsDialogDataset({ id: datasetId, name: datasetName, params });
+  const handleViewParams = useCallback((
+    datasetId: string,
+    datasetName: string,
+    params: Record<string, unknown>,
+    modifiedParamKeys: string[],
+  ) => {
+    setParamsDialogDataset({ id: datasetId, name: datasetName, params, modifiedParamKeys });
     setParamsDialogOpen(true);
   }, []);
 
   const { manualRefresh, isPolling } = useExperimentPolling({ experimentId: experiment.id });
 
-  const handleEditParameters = useCallback(async () => {
+  const handleEditParameters = useCallback(() => {
     const pipelineStore = usePipelineStore.getState();
-    const toolSchema = experiment.toolSchema;
-
-    pipelineStore.loadExperimentForEditing(experiment, toolSchema);
-    setSelectedDatasetIds(experiment.datasetIds);
+    if (!pipelineStore.loadExperimentForEditing(experiment)) {
+      toast.error('This experiment cannot be edited because its tool configuration is unavailable.');
+      return;
+    }
     setActiveExperiment(null);
-  }, [experiment, setSelectedDatasetIds, setActiveExperiment]);
+  }, [experiment, setActiveExperiment]);
 
 
   return (
@@ -93,7 +103,7 @@ const ExperimentDetailView: React.FC<ExperimentDetailViewProps> = ({ experiment 
         </Box>
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          {experiment.status === ExperimentStatus.NOT_SUBMITTED && (
+          {experiment.status === ExperimentStatus.NOT_SUBMITTED && experiment.toolSchema && (
             <Button variant="outlined" startIcon={<ArrowBack />} onClick={handleEditParameters} size="small">
               Edit Parameters
             </Button>
@@ -135,6 +145,7 @@ const ExperimentDetailView: React.FC<ExperimentDetailViewProps> = ({ experiment 
           onClose={() => setParamsDialogOpen(false)}
           datasetName={paramsDialogDataset.name}
           params={paramsDialogDataset.params}
+          modifiedParamKeys={paramsDialogDataset.modifiedParamKeys}
           toolSchema={experiment.toolSchema}
         />
       )}

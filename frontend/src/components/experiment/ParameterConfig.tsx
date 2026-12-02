@@ -1,128 +1,115 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Typography,
   Button,
   Paper,
+  Chip,
 } from '@mui/material';
 import { Tune } from '@mui/icons-material';
-import { ToolSchema, ToolParameterSchema, DependsOnCondition } from '@/types';
-import { applyDependentDefaults } from '@/utils/parameterUtils';
+import type { DatasetParams, DependsOnCondition, ToolParameterSchema, ToolSchema } from '@/types';
 import { checkDependsOn } from '@/utils/dependsOn';
-import { useDatasetParamOverrides } from '@/hooks/useParameterDrafts';
-import { useApp } from '@/context/AppContext';
+import { getEffectiveParams, areParamValuesEqual } from '@/utils/experimentParams';
 import { ParameterInput } from './ParameterFields';
 
 interface ParameterConfigProps {
   toolSchema: ToolSchema;
-  values: Record<string, any>;
-  onChange: (values: Record<string, any>) => void;
-  selectedDatasetIds?: string[];
-  focusDatasetId?: string | null;
-  focusDatasetName?: string | null;
+  datasetParams: DatasetParams;
+  targetIds: string[];
+  focusDatasetId: string | null;
+  focusDatasetName: string | null;
+  onEdit: (paramKey: string, value: unknown) => void;
 }
 
-// Helper function to check if a parameter should be visible based on depends_on
 const shouldShowParameter = (
-  depends_on: DependsOnCondition | undefined,
-  currentValues: Record<string, any>
-): boolean => {
-  return checkDependsOn(depends_on, currentValues);
-};
+  dependsOn: DependsOnCondition | undefined,
+  currentValues: Record<string, unknown>,
+): boolean => checkDependsOn(dependsOn, currentValues);
 
-const ParameterConfigComponent: React.FC<ParameterConfigProps> = ({
+const ParameterConfig: React.FC<ParameterConfigProps> = ({
   toolSchema,
-  values,
-  onChange,
-  selectedDatasetIds = [],
-  focusDatasetId = null,
-  focusDatasetName = null,
+  datasetParams,
+  targetIds,
+  focusDatasetId,
+  focusDatasetName,
+  onEdit,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [focusPulse, setFocusPulse] = useState(false);
-  const { resolveParameterValue } = useDatasetParamOverrides();
-  const { updateDatasetParamOverride } = useApp();
+  const focusedDatasetId = focusDatasetId ?? targetIds[0] ?? null;
+  const effectiveValues = useMemo(
+    () => focusedDatasetId
+      ? getEffectiveParams(toolSchema, datasetParams, focusedDatasetId)
+      : {},
+    [datasetParams, focusedDatasetId, toolSchema]
+  );
 
   useEffect(() => {
     if (!focusDatasetId) return;
-
     setFocusPulse(true);
     const timer = window.setTimeout(() => setFocusPulse(false), 320);
     return () => window.clearTimeout(timer);
   }, [focusDatasetId]);
 
-  const handleParamChange = (paramKey: string, value: any) => {
-    const nextValues = { ...values, [paramKey]: value };
-    const updatedValues = applyDependentDefaults(toolSchema, values, nextValues, paramKey);
-    onChange(updatedValues);
-
-    if (selectedDatasetIds.length > 0) {
-      const changedKeys = Object.keys(updatedValues).filter(
-        (key) => JSON.stringify(updatedValues[key]) !== JSON.stringify(values[key])
-      );
-
-      changedKeys.forEach((key) => {
-        updateDatasetParamOverride(selectedDatasetIds, key, updatedValues[key]);
-      });
-    }
-  };
-
-  // Separate parameters into basic and advanced
   const basicParams = Object.entries(toolSchema.parameters).filter(
-    ([_, param]) => param.ui_group === 'basic'
+    ([, param]) => param.ui_group === 'basic'
   );
   const advancedParams = Object.entries(toolSchema.parameters).filter(
-    ([_, param]) => param.ui_group === 'advanced'
+    ([, param]) => param.ui_group === 'advanced'
   );
   const hasAdvanced = advancedParams.length > 0;
-  const isMultiDatasetMode = selectedDatasetIds.length > 0;
+  const focusedTweaks = focusedDatasetId ? datasetParams[focusedDatasetId] ?? {} : {};
 
-  const renderParameterInputs = (
-    params: Array<[string, ToolParameterSchema]>
-  ) =>
+  const renderParameterInputs = (params: Array<[string, ToolParameterSchema]>) =>
     params.map(([paramKey, param]) => {
-      if (!shouldShowParameter(param.depends_on, values)) {
-        return null;
-      }
+      if (!shouldShowParameter(param.depends_on, effectiveValues)) return null;
 
-      let displayValue = values[paramKey];
-
-      if (isMultiDatasetMode) {
-        const resolvedDraftValue = resolveParameterValue(paramKey);
-        // Keep schema defaults visible when drafts are not initialized yet.
-        displayValue = resolvedDraftValue !== undefined ? resolvedDraftValue : values[paramKey];
-      }
+      const targetValues = targetIds.map((datasetId) =>
+        getEffectiveParams(toolSchema, datasetParams, datasetId)[paramKey]
+      );
+      const isMultipleValues = targetValues.some(
+        (value) => !areParamValuesEqual(value, targetValues[0])
+      );
+      const isModified = Object.prototype.hasOwnProperty.call(focusedTweaks, paramKey);
 
       return (
-        <ParameterInput
-          key={paramKey}
-          param={param}
-          value={displayValue}
-          onChange={(value) => handleParamChange(paramKey, value)}
-          isMultipleValues={false}
-        />
+        <Box key={paramKey} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+          {isModified && (
+            <Chip
+              label="Modified"
+              size="small"
+              color="warning"
+              variant="outlined"
+              sx={{ alignSelf: 'flex-start', height: 20 }}
+            />
+          )}
+          <ParameterInput
+            param={param}
+            value={effectiveValues[paramKey]}
+            onChange={(value: unknown) => onEdit(paramKey, value)}
+            isMultipleValues={isMultipleValues}
+          />
+        </Box>
       );
     });
+
+  const isMultiDatasetMode = targetIds.length > 0;
 
   return (
     <Box
       sx={{
         animation: focusPulse ? 'focusPulseFade 320ms ease-in-out' : 'none',
         '@keyframes focusPulseFade': {
-          '0%': {
-            backgroundColor: 'rgba(25, 118, 210, 0.10)',
-          },
-          '100%': {
-            backgroundColor: 'transparent',
-          },
+          '0%': { backgroundColor: 'rgba(25, 118, 210, 0.10)' },
+          '100%': { backgroundColor: 'transparent' },
         },
       }}
     >
-      {isMultiDatasetMode && focusDatasetId && (
+      {isMultiDatasetMode && focusedDatasetId && (
         <Typography variant="caption" sx={{ display: 'block', mb: 0.5, color: 'text.secondary' }}>
-          Configuring {selectedDatasetIds.length} slice{selectedDatasetIds.length !== 1 ? 's' : ''} (Viewing:{' '}
+          Editing {targetIds.length} dataset{targetIds.length !== 1 ? 's' : ''} (Viewing:{' '}
           <Box component="span" sx={{ color: 'primary.main', fontWeight: 600 }}>
-            {focusDatasetName ?? focusDatasetId}
+            {focusDatasetName ?? focusedDatasetId}
           </Box>
           )
         </Typography>
@@ -133,7 +120,7 @@ const ParameterConfigComponent: React.FC<ParameterConfigProps> = ({
           Configure Parameters
           {isMultiDatasetMode && (
             <Typography variant="caption" sx={{ ml: 1, color: 'info.main' }}>
-              ({selectedDatasetIds.length} dataset{selectedDatasetIds.length !== 1 ? 's' : ''})
+              ({targetIds.length} target{targetIds.length !== 1 ? 's' : ''})
             </Typography>
           )}
         </Typography>
@@ -144,21 +131,20 @@ const ParameterConfigComponent: React.FC<ParameterConfigProps> = ({
             variant={showAdvanced ? 'outlined' : 'contained'}
             color="warning"
             startIcon={<Tune fontSize="small" />}
-            onClick={() => setShowAdvanced((prev) => !prev)}
+            onClick={() => setShowAdvanced((previous) => !previous)}
           >
             {showAdvanced ? 'Hide advanced' : 'Show advanced'}
           </Button>
         )}
       </Box>
+
       <Typography variant="body2" sx={{ color: 'text.secondary', mb: 1.5 }}>
         {isMultiDatasetMode
-          ? `Adjust parameters for ${selectedDatasetIds.length} selected dataset${selectedDatasetIds.length !== 1 ? 's' : ''}. Changes will apply to all.`
+          ? `Changes apply to ${targetIds.length} target dataset${targetIds.length !== 1 ? 's' : ''}.`
           : 'Adjust the analysis parameters to optimize results for your data'}
       </Typography>
 
-      {/* Side-by-side layout for basic and advanced parameters */}
       <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
-        {/* Basic Parameters Section */}
         <Box>
           <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 2, color: 'primary.main' }}>
             Basic Settings
@@ -168,7 +154,6 @@ const ParameterConfigComponent: React.FC<ParameterConfigProps> = ({
           </Box>
         </Box>
 
-        {/* Advanced Parameters Section */}
         {hasAdvanced && (
           <Paper
             elevation={0}
@@ -239,4 +224,4 @@ const ParameterConfigComponent: React.FC<ParameterConfigProps> = ({
   );
 };
 
-export default ParameterConfigComponent;
+export default ParameterConfig;

@@ -3,10 +3,10 @@ import { Alert, Box } from '@mui/material';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useDatasetStore } from '@/stores/dataset';
-import { checkDependsOn } from '@/utils/dependsOn';
 import DatasetAnnotationTable from './DatasetAnnotationTable';
 import type { Experiment } from '@/types';
 import { DatasetUploadStatus } from '@/types';
+import { getAnnotationRequiredDatasetIds } from '@/utils/annotationStatus';
 import type { AnnotationDatasetItem } from './DatasetAnnotationTable';
 
 interface DatasetAnnotationPanelProps {
@@ -22,22 +22,16 @@ const DatasetAnnotationPanel: React.FC<DatasetAnnotationPanelProps> = ({ experim
     useShallow((state) => state.datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS))
   );
 
-  const annotationRequirement = experiment.requirements?.manual_annotation;
-  const shouldRequireAnnotation = Boolean(
-    annotationRequirement?.is_required && checkDependsOn(annotationRequirement.depends_on, experiment.parameters)
-  );
+  const requiredDatasetIds = getAnnotationRequiredDatasetIds(experiment);
+  const shouldRequireAnnotation = requiredDatasetIds.length > 0;
 
   const allRequiredDatasetsAnnotated = useMemo(() => {
     if (!shouldRequireAnnotation) {
       return true;
     }
 
-    if (experiment.datasetIds.length === 0) {
-      return false;
-    }
-
-    return experiment.datasetIds.every((datasetId) => Boolean(experiment.annotationIds?.[datasetId]));
-  }, [experiment.annotationIds, experiment.datasetIds, shouldRequireAnnotation]);
+    return requiredDatasetIds.every((datasetId) => Boolean(experiment.annotationIds?.[datasetId]));
+  }, [experiment.annotationIds, requiredDatasetIds, shouldRequireAnnotation]);
 
   React.useEffect(() => {
     onAnnotationStatusChange?.(allRequiredDatasetsAnnotated);
@@ -45,12 +39,12 @@ const DatasetAnnotationPanel: React.FC<DatasetAnnotationPanelProps> = ({ experim
 
   const annotationDatasetItems = useMemo<AnnotationDatasetItem[]>(
     () =>
-      experiment.datasetIds.map((datasetId) => ({
+      requiredDatasetIds.map((datasetId) => ({
         id: datasetId,
         name: uploadedDatasets.find((dataset) => dataset.datasetId === datasetId)?.datasetName ?? datasetId,
         annotationId: experiment.annotationIds?.[datasetId],
       })),
-    [experiment.annotationIds, experiment.datasetIds, uploadedDatasets]
+    [experiment.annotationIds, requiredDatasetIds, uploadedDatasets]
   );
 
   const handleAnnotateDataset = (datasetId: string, annotationId?: string) => {

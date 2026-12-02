@@ -1,15 +1,23 @@
-import { Experiment } from '@/types';
+import type { Experiment } from '@/types';
 import { checkDependsOn } from './dependsOn';
+import { getEffectiveParams } from './experimentParams';
 
-export function experimentRequiresAnnotation(exp: Experiment): boolean {
-  const req = exp.requirements?.manual_annotation;
-  return Boolean(req?.is_required && checkDependsOn(req.depends_on, exp.parameters));
+export function getAnnotationRequiredDatasetIds(exp: Experiment): string[] {
+  const req = exp.toolSchema?.requirements?.manual_annotation;
+  if (!req?.is_required) return [];
+
+  return exp.datasetIds.filter((datasetId) =>
+    checkDependsOn(
+      req.depends_on,
+      getEffectiveParams(exp.toolSchema, exp.datasetParams, datasetId),
+    )
+  );
 }
 
 export function isExperimentReadyToSubmit(exp: Experiment): boolean {
-  if (!experimentRequiresAnnotation(exp)) return true;
   if (exp.datasetIds.length === 0) return false;
-  return exp.datasetIds.every((datasetId) => Boolean(exp.annotationIds?.[datasetId]));
+  const requiredDatasetIds = getAnnotationRequiredDatasetIds(exp);
+  return requiredDatasetIds.every((datasetId) => Boolean(exp.annotationIds?.[datasetId]));
 }
 
 export interface SkippedExperiment {

@@ -17,10 +17,11 @@ import {
   CircularProgress,
 } from '@mui/material';
 import { Send, Science, Email, Schedule } from '@mui/icons-material';
-import { useApp } from '@/context/AppContext';
 import { toast } from 'sonner';
 import { isExperimentReadyToSubmit } from '@/utils/annotationStatus';
 import { ExperimentStatus } from '@/types';
+import { useExperimentsStore } from '@/stores/experiments';
+import { useSubmitExperiments } from '@/hooks/useSubmitExperiments';
 
 interface SubmitModalProps {
   open: boolean;
@@ -28,7 +29,8 @@ interface SubmitModalProps {
 }
 
 const SubmitModal: React.FC<SubmitModalProps> = ({ open, onClose }) => {
-  const { experiments, submitExperiments } = useApp();
+  const experiments = useExperimentsStore((state) => state.experiments);
+  const submitExperiments = useSubmitExperiments();
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -50,7 +52,7 @@ const SubmitModal: React.FC<SubmitModalProps> = ({ open, onClose }) => {
 
     setIsSubmitting(true);
     try {
-      const result = await submitExperiments(email);
+      const result = await submitExperiments();
 
       setEmail('');
       setEmailError('');

@@ -7,6 +7,7 @@ import {
   Button,
   Typography,
   Box,
+  Chip,
 } from '@mui/material';
 import { ToolSchema } from '@/types';
 
@@ -15,6 +16,7 @@ interface DatasetParamsDialogProps {
   onClose: () => void;
   datasetName: string;
   params: Record<string, unknown>;
+  modifiedParamKeys?: string[];
   toolSchema?: ToolSchema | null;
 }
 
@@ -65,6 +67,7 @@ const DatasetParamsDialog: React.FC<DatasetParamsDialogProps> = ({
   onClose,
   datasetName,
   params,
+  modifiedParamKeys = [],
   toolSchema,
 }) => {
   if (!params || Object.keys(params).length === 0) {
@@ -75,7 +78,6 @@ const DatasetParamsDialog: React.FC<DatasetParamsDialogProps> = ({
   const advancedEntries: Array<[string, unknown]> = [];
 
   Object.entries(params).forEach(([key, value]) => {
-    if (key === 'profile') return;
     const paramMeta = toolSchema?.parameters?.[key];
     if (paramMeta?.ui_group === 'advanced') {
       advancedEntries.push([key, value]);
@@ -90,12 +92,16 @@ const DatasetParamsDialog: React.FC<DatasetParamsDialogProps> = ({
     entries.map(([key, value]) => {
       const paramMeta = toolSchema?.parameters?.[key];
       const label = paramMeta?.label ?? key;
+      const isModified = modifiedParamKeys.includes(key);
 
       return (
         <Box key={key} sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-          <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 500 }}>
-            {label}
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 500 }}>
+              {label}
+            </Typography>
+            {isModified && <Chip label="Modified" size="small" color="warning" variant="outlined" sx={{ height: 18 }} />}
+          </Box>
           <Box sx={{ wordBreak: 'break-word' }}>
             {formatValue(value, paramMeta?.type)}
           </Box>

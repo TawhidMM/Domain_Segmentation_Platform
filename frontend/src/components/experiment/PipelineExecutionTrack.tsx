@@ -2,13 +2,14 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { v4 as uuid4 } from 'uuid';
 import { Box, Button, Stepper, Step, StepLabel, Divider, Tooltip, Paper, Typography, IconButton, Alert } from '@mui/material';
 import { ArrowBack, ArrowForward, Add, Edit } from '@mui/icons-material';
-import { useApp } from '@/context/AppContext';
 import { usePipelineStore } from '@/stores/pipeline';
 import { useExperimentsStore } from '@/stores/experiments';
 import { useUIStore } from '@/stores/ui/uiStore.ts';
-import { ToolSchema, Experiment, ExperimentStatus, WorkspaceView } from '@/types';
-import { prepareParametersForSubmission, validateParameterValues } from '@/utils/parameterUtils';
+import { ExperimentStatus, WorkspaceView } from '@/types';
+import type { Experiment, ToolSchema } from '@/types';
+import { validateExperimentParams } from '@/utils/experimentParams';
 import ParameterConfig from './ParameterConfig';
+import DatasetMembershipPicker from './DatasetMembershipPicker';
 import DatasetSelectionBar from './DatasetSelectionBar';
 import ToolSelector from './ToolSelector';
 import SeedConfigDialog from './SeedConfigDialog';
@@ -20,127 +21,107 @@ interface PipelineExecutionTrackProps {
 }
 
 const PipelineExecutionTrack: React.FC<PipelineExecutionTrackProps> = ({ availableDatasets }) => {
-  const {
-    resetDatasetParamOverrides,
-    selectedDatasetIds,
-    focusDatasetId,
-    setSelectedDatasetIds,
-    setFocusDatasetId,
-  } = useApp();
-
-  const setWorkspaceView = useUIStore((state) => state.setWorkspaceView);
-  
-  // Get config from pipeline store
-  const configuration = usePipelineStore((state) => state.configuration);
+  const toolSchema = usePipelineStore((state) => state.toolSchema);
   const activeStep = usePipelineStore((state) => state.activeStep);
-  const setSelectedTool = usePipelineStore((state) => state.setSelectedTool);
-  const setParameters = usePipelineStore((state) => state.setParameters);
+  const seedList = usePipelineStore((state) => state.seedList);
+  const datasetIds = usePipelineStore((state) => state.datasetIds);
+  const datasetParams = usePipelineStore((state) => state.datasetParams);
+  const targetIds = usePipelineStore((state) => state.targetIds);
+  const focusDatasetId = usePipelineStore((state) => state.focusDatasetId);
+  const editingExperimentId = usePipelineStore((state) => state.editingExperimentId);
+  const selectTool = usePipelineStore((state) => state.selectTool);
   const setSeedList = usePipelineStore((state) => state.setSeedList);
   const setActiveStep = usePipelineStore((state) => state.setActiveStep);
+  const setDatasetIds = usePipelineStore((state) => state.setDatasetIds);
+  const setTargets = usePipelineStore((state) => state.setTargets);
+  const editParam = usePipelineStore((state) => state.editParam);
+  const resetBuilderState = usePipelineStore((state) => state.resetBuilderState);
   const handleStepBack = usePipelineStore((state) => state.handleStepBack);
-  const recordCreatedExperiment = usePipelineStore((state) => state.recordCreatedExperiment);
   const addExperiment = useExperimentsStore((state) => state.addExperiment);
   const updateExperiment = useExperimentsStore((state) => state.updateExperiment);
-  const editingExperimentId = usePipelineStore((state) => state.editingExperimentId);
-
-
-  const selectedToolSchema = configuration.selectedToolSchema;
-  const parameters = configuration.parameters;
-  const seedList = configuration.seedList;
+  const setWorkspaceView = useUIStore((state) => state.setWorkspaceView);
 
   const [seedDialogOpen, setSeedDialogOpen] = useState(false);
   const [paramErrors, setParamErrors] = useState<string[]>([]);
 
   const handleToolSelect = useCallback((schema: ToolSchema) => {
-    setSelectedTool(schema);
-    resetDatasetParamOverrides();
+    selectTool(schema);
     setParamErrors([]);
-  }, [resetDatasetParamOverrides, setSelectedTool]);
+  }, [selectTool]);
 
-  const handleParametersChange = (nextValues: Record<string, any>) => {
-    setParamErrors([]);
-    setParameters(nextValues);
-  };
+  const memberDatasets = useMemo(
+    () => datasetIds.map((id) => {
+      const dataset = availableDatasets.find((item) => item.id === id);
+      return { id, name: dataset?.name ?? id };
+    }),
+    [availableDatasets, datasetIds]
+  );
+  const focusedDatasetName = useMemo(
+    () => memberDatasets.find((dataset) => dataset.id === focusDatasetId)?.name ?? null,
+    [focusDatasetId, memberDatasets]
+  );
 
   const handleCreateExperiment = useCallback(() => {
-    if (!selectedToolSchema) {
-      return;
-    }
+    if (!toolSchema) return;
 
-    const validation = validateParameterValues(selectedToolSchema, parameters);
+    const validation = validateExperimentParams(
+      toolSchema,
+      datasetIds,
+      datasetParams,
+      (datasetId) => memberDatasets.find((dataset) => dataset.id === datasetId)?.name ?? datasetId,
+    );
     if (!validation.valid) {
       setParamErrors(validation.errors);
       return;
     }
-    setParamErrors([]);
 
-    const preparedParams = prepareParametersForSubmission(selectedToolSchema, parameters);
+    setParamErrors([]);
+    const savedDatasetParams = Object.fromEntries(
+      datasetIds.map((datasetId) => [
+        datasetId,
+        { ...(datasetParams[datasetId] ?? {}) },
+      ])
+    );
 
     if (editingExperimentId) {
-      // Update the existing experiment in-place instead of creating a new one
       updateExperiment(editingExperimentId, {
-        parameters: preparedParams,
-        seedList,
-        numberOfRuns: seedList.length,
-        datasetIds: selectedDatasetIds,
+        datasetParams: savedDatasetParams,
+        seedList: [...seedList],
       });
-
-      // Clear editing state so next save creates a new experiment
-      usePipelineStore.setState({ editingExperimentId: null });
     } else {
-      // Record the snapshot BEFORE creating experiment, so it's persisted even if refresh happens
-      recordCreatedExperiment({
-        toolId: selectedToolSchema.tool_id,
-        parameters: preparedParams,
-        toolLabel: selectedToolSchema.label,
-        numberOfRuns: seedList.length,
-        seedList,
-        datasetIds: selectedDatasetIds,
-        requirements: selectedToolSchema.requirements,
-        createdAt: Date.now(),
-      });
-
-      // Create the experiment object and add it to the pipeline store
       const experiment: Experiment = {
         id: uuid4(),
-        toolId: selectedToolSchema.tool_id,
-        experimentName: selectedToolSchema.label,
-        datasetIds: selectedDatasetIds,
-        requirements: selectedToolSchema.requirements,
-        parameters: preparedParams,
-        numberOfRuns: seedList.length,
-        seedList,
+        toolId: toolSchema.tool_id,
+        experimentName: toolSchema.label,
+        toolSchema,
+        datasetIds: [...datasetIds],
+        datasetParams: savedDatasetParams,
+        seedList: [...seedList],
         status: ExperimentStatus.NOT_SUBMITTED,
         createdAt: new Date(),
         completedAt: null,
         result: null,
         metrics: null,
-        toolSchema: selectedToolSchema,
       };
-
       addExperiment(experiment);
     }
-    // Switch to focus view after creating/updating experiment
+
+    resetBuilderState();
     setWorkspaceView(WorkspaceView.FOCUS);
   }, [
-    selectedToolSchema,
-    parameters,
-    seedList,
-    selectedDatasetIds,
+    toolSchema,
+    datasetIds,
+    datasetParams,
+    memberDatasets,
     editingExperimentId,
-    recordCreatedExperiment,
-    addExperiment,
     updateExperiment,
+    seedList,
+    addExperiment,
+    resetBuilderState,
     setWorkspaceView,
   ]);
 
-  const focusedDatasetName = useMemo(
-    () => availableDatasets.find((dataset) => dataset.id === focusDatasetId)?.name ?? null,
-    [availableDatasets, focusDatasetId]
-  );
-
-  // Check if all seeds are valid (positive integers)
-  const allSeedsValid = seedList.length > 0 && seedList.every((s) => Number.isInteger(s) && s > 0);
+  const allSeedsValid = seedList.length > 0 && seedList.every((seed) => Number.isInteger(seed) && seed > 0);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
@@ -153,25 +134,29 @@ const PipelineExecutionTrack: React.FC<PipelineExecutionTrackProps> = ({ availab
       </Stepper>
 
       {activeStep === 0 && (
-        <ToolSelector selectedToolId={selectedToolSchema?.tool_id ?? null} onSelectTool={handleToolSelect} />
+        <ToolSelector selectedToolId={toolSchema?.tool_id ?? null} onSelectTool={handleToolSelect} />
       )}
 
-      {activeStep === 1 && selectedToolSchema && (
+      {activeStep === 1 && toolSchema && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <DatasetSelectionBar
-            availableDatasets={availableDatasets}
-            selectedDatasetIds={selectedDatasetIds}
-            focusDatasetId={focusDatasetId}
-            onSelectionChange={(datasetIds, nextFocusDatasetId) => {
-              setSelectedDatasetIds(datasetIds);
-              setFocusDatasetId(nextFocusDatasetId);
-            }}
-            disabled={availableDatasets.length === 0}
+          <DatasetMembershipPicker
+            availableDatasets={availableDatasets.map(({ id, name }) => ({ datasetId: id, datasetName: name }))}
+            datasetIds={datasetIds}
+            onChange={setDatasetIds}
+            disabled={Boolean(editingExperimentId)}
           />
+
+          {datasetIds.length > 1 && (
+            <DatasetSelectionBar
+              availableDatasets={memberDatasets}
+              targetIds={targetIds}
+              focusDatasetId={focusDatasetId}
+              onTargetsChange={setTargets}
+            />
+          )}
 
           <Divider />
 
-          {/* Experiment Settings - Seed Configuration (global) */}
           <Paper
             elevation={0}
             sx={{
@@ -193,8 +178,8 @@ const PipelineExecutionTrack: React.FC<PipelineExecutionTrackProps> = ({ availab
                   Global Settings
                 </Typography>
                 <Typography variant="caption" sx={{ color: seedList.length === 0 ? 'error.main' : 'text.secondary' }}>
-                  {seedList.length === 0 
-                    ? 'Required: Set seeds to create experiment' 
+                  {seedList.length === 0
+                    ? 'Required: Set seeds to create experiment'
                     : `${seedList.length} run${seedList.length !== 1 ? 's' : ''} configured`}
                 </Typography>
               </Box>
@@ -204,7 +189,6 @@ const PipelineExecutionTrack: React.FC<PipelineExecutionTrackProps> = ({ availab
             </Box>
           </Paper>
 
-          {/* Seed Edit Dialog */}
           <SeedConfigDialog
             open={seedDialogOpen}
             onClose={() => setSeedDialogOpen(false)}
@@ -212,23 +196,22 @@ const PipelineExecutionTrack: React.FC<PipelineExecutionTrackProps> = ({ availab
             onSeedChange={setSeedList}
           />
 
-          {paramErrors.length > 0 ? (
+          {paramErrors.length > 0 && (
             <Alert severity="error">
               <ul>
-                {paramErrors.map((err, i) => (
-                  <li key={i}>{err}</li>
-                ))}
+                {paramErrors.map((error, index) => <li key={index}>{error}</li>)}
               </ul>
             </Alert>
-          ) : null}
-          {selectedDatasetIds.length > 0 ? (
+          )}
+
+          {datasetIds.length > 0 && focusDatasetId ? (
             <ParameterConfig
-              toolSchema={selectedToolSchema}
-              values={parameters}
-              onChange={handleParametersChange}
-              selectedDatasetIds={selectedDatasetIds}
+              toolSchema={toolSchema}
+              datasetParams={datasetParams}
+              targetIds={targetIds}
               focusDatasetId={focusDatasetId}
               focusDatasetName={focusedDatasetName}
+              onEdit={editParam}
             />
           ) : (
             <Box
@@ -263,33 +246,29 @@ const PipelineExecutionTrack: React.FC<PipelineExecutionTrackProps> = ({ availab
         }}
       >
         <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Button
-              variant="outlined"
-              startIcon={<ArrowBack />}
-              onClick={handleStepBack}
-            >
-              Back
-            </Button>
+          <Button variant="outlined" startIcon={<ArrowBack />} onClick={handleStepBack}>
+            Back
+          </Button>
 
           {activeStep < steps.length - 1 ? (
             <Button
               variant="contained"
               endIcon={<ArrowForward />}
               onClick={() => setActiveStep(activeStep + 1)}
-              disabled={!selectedToolSchema}
+              disabled={!toolSchema}
             >
               Continue
             </Button>
           ) : (
-            <Tooltip title={!allSeedsValid ? "Set seed to create experiment" : undefined}>
+            <Tooltip title={!allSeedsValid ? 'Set seed to create experiment' : undefined}>
               <span>
                 <Button
                   variant="contained"
                   startIcon={<Add />}
                   onClick={handleCreateExperiment}
-                  disabled={!selectedToolSchema || selectedDatasetIds.length === 0 || !allSeedsValid}
+                  disabled={!toolSchema || datasetIds.length === 0 || !allSeedsValid}
                 >
-                  Create Experiment
+                  {editingExperimentId ? 'Save Experiment' : 'Create Experiment'}
                 </Button>
               </span>
             </Tooltip>

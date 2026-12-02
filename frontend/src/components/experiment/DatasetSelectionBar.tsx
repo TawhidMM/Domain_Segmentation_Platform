@@ -5,9 +5,9 @@ import { Check, Eye } from 'lucide-react';
 
 interface DatasetSelectionBarProps {
   availableDatasets: Array<{ id: string; name: string }>;
-  selectedDatasetIds: string[];
+  targetIds: string[];
   focusDatasetId: string | null;
-  onSelectionChange: (datasetIds: string[], focusDatasetId: string | null) => void;
+  onTargetsChange: (targetIds: string[], focusDatasetId: string | null) => void;
   disabled?: boolean;
 }
 
@@ -22,42 +22,42 @@ interface DatasetSelectionBarProps {
 const DatasetSelectionBar: React.FC<DatasetSelectionBarProps> = React.memo(
   ({
     availableDatasets,
-    selectedDatasetIds,
+    targetIds,
     focusDatasetId,
-    onSelectionChange,
+    onTargetsChange,
     disabled = false,
   }) => {
     // Determine if all datasets are selected
     const allSelected = useMemo(
       () =>
         availableDatasets.length > 0 &&
-        selectedDatasetIds.length === availableDatasets.length,
-      [availableDatasets.length, selectedDatasetIds.length]
+        targetIds.length === availableDatasets.length,
+      [availableDatasets.length, targetIds.length]
     );
 
     const handleSelectAll = () => {
       if (allSelected) {
-        onSelectionChange([], null);
+        onTargetsChange([], null);
       } else {
         const ids = availableDatasets.map((d) => d.id);
-        onSelectionChange(ids, ids[0] ?? null);
+        onTargetsChange(ids, ids[0] ?? null);
       }
     };
 
     const handleToggleDataset = (datasetId: string) => {
-      const isSelected = selectedDatasetIds.includes(datasetId);
+      const isSelected = targetIds.includes(datasetId);
       const isFocused = focusDatasetId === datasetId;
 
       if (!isSelected) {
         // Add to batch and focus it immediately.
-        onSelectionChange([...selectedDatasetIds, datasetId], datasetId);
+        onTargetsChange([...targetIds, datasetId], datasetId);
       } else if (isSelected && !isFocused) {
         // Switch focus only to avoid accidental deselection.
-        onSelectionChange(selectedDatasetIds, datasetId);
+        onTargetsChange(targetIds, datasetId);
       } else {
         // Deselect only when clicked dataset is already focused.
-        const nextSelection = selectedDatasetIds.filter((id) => id !== datasetId);
-        onSelectionChange(nextSelection, nextSelection.length > 0 ? nextSelection[0] : null);
+        const nextSelection = targetIds.filter((id) => id !== datasetId);
+        onTargetsChange(nextSelection, nextSelection.length > 0 ? nextSelection[0] : null);
       }
     };
 
@@ -111,7 +111,7 @@ const DatasetSelectionBar: React.FC<DatasetSelectionBarProps> = React.memo(
 
           {/* Dataset Selection Pills */}
           {availableDatasets.map((dataset) => {
-            const isSelected = selectedDatasetIds.includes(dataset.id);
+            const isSelected = targetIds.includes(dataset.id);
             const isFocused = focusDatasetId === dataset.id;
 
             const tierStyles = {
@@ -197,16 +197,15 @@ const DatasetSelectionBar: React.FC<DatasetSelectionBarProps> = React.memo(
         </Box>
 
         {/* Info text */}
-        {selectedDatasetIds.length === 0 && (
+        {targetIds.length === 0 && (
           <Typography variant="caption" sx={{ color: 'text.secondary', fontStyle: 'italic' }}>
-            Select at least one dataset to configure parameters
+            Select at least one target dataset to configure parameters
           </Typography>
         )}
 
-        {selectedDatasetIds.length > 1 && (
+        {targetIds.length > 0 && (
           <Typography variant="caption" sx={{ color: 'info.main' }}>
-            {selectedDatasetIds.length} datasets selected. Parameters will be applied to all
-            selected datasets.
+            Changes apply to {targetIds.length} dataset{targetIds.length !== 1 ? 's' : ''}.
           </Typography>
         )}
 

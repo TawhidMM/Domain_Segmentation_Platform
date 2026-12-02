@@ -2,14 +2,19 @@ import React, { useMemo } from 'react';
 import { Box, Typography, Button } from '@mui/material';
 import { useShallow } from 'zustand/react/shallow';
 import { useDatasetStore } from '@/stores/dataset';
-import { resolveDatasetParameters } from '@/utils/parameterUtils';
+import { getEffectiveParams } from '@/utils/experimentParams';
 import DatasetRunsTable from './DatasetRunsTable';
 import type { Experiment, Run } from '@/types';
 import { DatasetUploadStatus } from '@/types';
 
 interface ExperimentMonitoringPanelProps {
   experiment: Experiment;
-  onViewParams: (datasetId: string, datasetName: string, params: Record<string, unknown>) => void;
+  onViewParams: (
+    datasetId: string,
+    datasetName: string,
+    params: Record<string, unknown>,
+    modifiedParamKeys: string[],
+  ) => void;
 }
 
 const ExperimentMonitoringPanel: React.FC<ExperimentMonitoringPanelProps> = ({
@@ -41,8 +46,9 @@ const ExperimentMonitoringPanel: React.FC<ExperimentMonitoringPanelProps> = ({
 
   const handleViewParams = (datasetId: string) => {
     const datasetName = datasetNameMap.get(datasetId) ?? datasetId;
-    const params = resolveDatasetParameters(datasetId, experiment.datasetParams, experiment.parameters);
-    onViewParams(datasetId, datasetName, params);
+    const params = getEffectiveParams(experiment.toolSchema, experiment.datasetParams, datasetId);
+    const modifiedParamKeys = Object.keys(experiment.datasetParams[datasetId] ?? {});
+    onViewParams(datasetId, datasetName, params, modifiedParamKeys);
   };
 
   if (!runsByDataset || Object.keys(runsByDataset).length === 0) {

@@ -1,44 +1,25 @@
-import { ToolSchema, ToolRequirements, Experiment } from '@/types';
-
-export interface PipelineConfiguration {
-  selectedTool: string | null;
-  selectedToolSchema: ToolSchema | null;
-  parameters: Record<string, unknown>;
-  numberOfRuns: number;
-  seedList: number[];
-  lastUpdated: number;
-}
-
-export interface CreatedExperimentSnapshot {
-  toolId: string;
-  parameters: Record<string, unknown>;
-  toolLabel: string;
-  numberOfRuns: number;
-  seedList: number[];
-  datasetIds: string[];
-  requirements?: ToolRequirements;
-  createdAt: number;
-}
+import type { DatasetParams, Experiment, ToolSchema } from '@/types';
 
 export interface PipelineState {
-  configuration: PipelineConfiguration;
   activeStep: number;
-  /** Snapshot of the last experiment that was created. Persisted so it can be re-created after refresh. */
-  lastCreatedExperiment: CreatedExperimentSnapshot | null;
-  /** If set, the builder is editing this experiment instead of creating a new one. */
   editingExperimentId: string | null;
+  toolSchema: ToolSchema | null;
+  seedList: number[];
+  datasetIds: string[];
+  datasetParams: DatasetParams;
+  targetIds: string[];
+  focusDatasetId: string | null;
 }
 
 export interface PipelineActions {
-  setSelectedTool: (schema: ToolSchema | null) => void;
-  setParameters: (params: Record<string, unknown>) => void;
+  selectTool: (schema: ToolSchema | null) => void;
   setSeedList: (seedList: number[]) => void;
   setActiveStep: (step: number) => void;
-  recordCreatedExperiment: (snapshot: CreatedExperimentSnapshot) => void;
-  resetPipeline: () => void;
-  /** Resets only the builder state (config, step, snapshot). Does NOT touch experiments list. */
+  setDatasetIds: (datasetIds: string[]) => void;
+  setTargets: (targetIds: string[], focusDatasetId: string | null) => void;
+  editParam: (key: string, value: unknown) => void;
   resetBuilderState: () => void;
-  loadExperimentForEditing: (experiment: Experiment, schema?: ToolSchema) => void;
+  loadExperimentForEditing: (experiment: Experiment) => boolean;
   handleStepBack: () => void;
 }
 

@@ -52,7 +52,7 @@ class DataSetRequests(BaseModel):
 
 class DatasetConfigRequest(BaseModel):
     dataset_id: str = Field(min_length=1)
-    params: Dict[str, Any] = Field(min_length=1)
+    params: Dict[str, Any] = Field(default_factory=dict)
     annotation_id: Optional[str] = None
 
 

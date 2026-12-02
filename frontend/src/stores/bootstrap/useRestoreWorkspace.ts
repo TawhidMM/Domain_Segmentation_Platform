@@ -36,7 +36,7 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
   const resumeProcessingDatasets = useDatasetStore((s) => s.resumeProcessingDatasets);
   const validateExperimentsWithBackend = useExperimentsStore((s) => s.validateExperimentsWithBackend);
   const resetDatasetState = useDatasetStore((s) => s.resetDatasetState);
-  const resetPipeline = usePipelineStore((s) => s.resetPipeline);
+  const resetBuilderState = usePipelineStore((s) => s.resetBuilderState);
 
   const onRehydrateRef = useRef<(() => void) | null>(null);
 
@@ -96,7 +96,7 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
       const datasetsAfterHydration = useDatasetStore.getState().datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS);
 
       if (!datasetsAfterHydration || datasetsAfterHydration.length === 0) {
-        resetPipeline();
+        resetBuilderState();
         useExperimentsStore.getState().resetExperiments();
         useComparisonStore.getState().clear();
         setPhase(BootstrapPhase.COMPLETED);
@@ -108,7 +108,7 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
 
       if (!valid) {
         resetDatasetState();
-        resetPipeline();
+        resetBuilderState();
         useExperimentsStore.getState().resetExperiments();
         useComparisonStore.getState().clear();
         useImportResultsStore.getState().resetImportResults();
@@ -121,7 +121,7 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
       const remaining = useDatasetStore.getState().datasets.filter((d) => d.status === DatasetUploadStatus.SUCCESS);
 
       if (!remaining || remaining.length === 0) {
-        resetPipeline();
+        resetBuilderState();
         useExperimentsStore.getState().resetExperiments();
         useComparisonStore.getState().clear();
         useImportResultsStore.getState().resetImportResults();
@@ -160,11 +160,13 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
           usePipelineStore.setState((prev) => ({ ...prev, editingExperimentId: null }));
         }
 
-        // Cascade: if UI is locked in focus mode but lastCreatedExperiment references pruned datasets, fall back to builder
+        // Cascade: if the active experiment references pruned datasets, fall back to builder.
         const rehydratedMode = useUIStore.getState().currentView;
-        const lastExperiment = pipeline.lastCreatedExperiment;
-        if (rehydratedMode === WorkspaceView.FOCUS && lastExperiment) {
-          const hasPrunedDataset = lastExperiment.datasetIds.some((id) => !validDatasetIds.has(id));
+        const activeExperiment = useExperimentsStore.getState().experiments.find(
+          (experiment) => experiment.id === useExperimentsStore.getState().activeExperimentId
+        );
+        if (rehydratedMode === WorkspaceView.FOCUS && activeExperiment) {
+          const hasPrunedDataset = activeExperiment.datasetIds.some((id) => !validDatasetIds.has(id));
           if (hasPrunedDataset) {
             useUIStore.getState().setWorkspaceView(WorkspaceView.BUILDER);
           }
@@ -173,14 +175,17 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
 
       // Read the rehydrated store mode directly out of the UI store
       const rehydratedMode = useUIStore.getState().currentView;
-      const lastExperiment = usePipelineStore.getState().lastCreatedExperiment;
+      const experimentsState = useExperimentsStore.getState();
+      const activeExperiment = experimentsState.experiments.find(
+        (experiment) => experiment.id === experimentsState.activeExperimentId
+      );
 
       await useImportResultsStore.getState().validateStagedItems();
 
       let restoredMode: RestoredWorkspaceMode;
       if (rehydratedMode === WorkspaceView.FOCUS) {
-        // Integrity check: only allow 'focus' layout if the snapshot database records match up
-        if (lastExperiment) {
+        // Integrity check: only restore focus if its active experiment still exists.
+        if (activeExperiment) {
           restoredMode = WorkspaceView.FOCUS;
         } else {
           // Self-healing fallback: snapshot data missing, break out of layout lock
@@ -206,7 +211,7 @@ export function useRestoreWorkspace(onRestored?: (mode: RestoredWorkspaceMode) =
     } catch (err) {
       console.error('[Bootstrap] Workspace restoration failed:', err);
       resetDatasetState();
-      resetPipeline();
+      resetBuilderState();
       useExperimentsStore.getState().resetExperiments();
       useImportResultsStore.getState().resetImportResults();
       useUIStore.getState().resetUIState();
