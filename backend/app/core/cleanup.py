@@ -3,65 +3,199 @@ import shutil
 import time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, exists
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.core.storage_space import DatasetSpace, StagingSpace
 from app.core.workspace import ExperimentWorkspace
-from app.models import Dataset, Experiment
+from app.models import Annotation, Dataset, Experiment, Run, RunConfig
 
 logger = logging.getLogger(__name__)
 
 
-def purge_old_experiments(
-    db: Session,
-    expiration_limit: datetime
-) -> int:
+def _safe_rmtree(path) -> None:
+    try:
+        shutil.rmtree(path)
+    except Exception as e:
+        logger.error(f"Failed removing directory {path}: {e}")
 
-    expired_exps = db.query(Experiment).filter(
-        Experiment.started_at <= expiration_limit
-    ).all()
 
-    count = 0
-    for exp in expired_exps:
-        logger.info(f"Processing cleanup for Experiment: {exp.id}")
+def _safe_unlink(path) -> None:
+    try:
+        path.unlink()
+    except Exception as e:
+        logger.error(f"Failed removing file {path}: {e}")
+
+
+def find_expired_runs(db: Session, expiration_limit: datetime) -> list:
+    return (
+        db.query(Run)
+        .options(joinedload(Run.run_config))
+        .join(RunConfig, Run.run_config_id == RunConfig.id)
+        .filter(
+            Run.finished_at.isnot(None),
+            Run.finished_at <= expiration_limit,
+        )
+        .all()
+    )
+
+
+def delete_expired_runs(db: Session, expired_runs: list) -> int:
+    deleted = 0
+    for run in expired_runs:
+        exp_id = run.run_config.experiment_id
+        run_root = ExperimentWorkspace(str(exp_id)).run_root(str(run.id))
+
+        if run_root.exists():
+            logger.info(f"Wiping run output directory for run {run.id}")
+            _safe_rmtree(run_root)
+
+        logger.info(f"Deleting expired Run {run.id}")
+        db.delete(run)
+        deleted += 1
+
+    db.flush()
+    return deleted
+
+
+def find_orphaned_experiments(db: Session, candidate_exp_ids: set) -> list:
+    has_runs = exists().where(
+        and_(
+            Run.run_config_id == RunConfig.id,
+            RunConfig.experiment_id == Experiment.id,
+        )
+    )
+
+    return (
+        db.query(Experiment)
+        .filter(
+            Experiment.id.in_(candidate_exp_ids),
+            ~has_runs,
+        )
+        .all()
+    )
+
+
+def delete_orphaned_experiments(db: Session, orphaned_exps: list) -> set:
+    referenced_ds_ids: set = set()
+
+    for exp in orphaned_exps:
+        for rc in exp.run_configs:
+            referenced_ds_ids.add(rc.dataset_id)
+
+        logger.info(f"Removing Experiment {exp.id} (no remaining runs)")
 
         workspace = ExperimentWorkspace(str(exp.id))
         if workspace.workspace_root.exists():
-            try:
-                shutil.rmtree(workspace.workspace_root)
-                logger.info(f"Wiped workspace directory on disk for exp {exp.id}")
-            except Exception as e:
-                logger.error(f"Failed removing workspace dir {workspace.workspace_root}: {e}")
+            logger.info(f"Wiping workspace directory for exp {exp.id}")
+            _safe_rmtree(workspace.workspace_root)
 
         db.delete(exp)
-        count += 1
 
-    return count
+    db.flush()
+    return referenced_ds_ids
 
 
-def purge_old_datasets(
+def find_orphaned_datasets(db: Session, candidate_ds_ids: set) -> list:
+    has_connected_experiment = exists().where(
+        and_(
+            RunConfig.dataset_id == Dataset.dataset_id,
+            RunConfig.experiment_id == Experiment.id,
+        )
+    )
+
+    return (
+        db.query(Dataset)
+        .filter(
+            Dataset.dataset_id.in_(candidate_ds_ids),
+            ~has_connected_experiment,
+        )
+        .all()
+    )
+
+
+def delete_orphaned_datasets(db: Session, orphaned_datasets: list) -> int:
+    deleted = 0
+
+    for ds in orphaned_datasets:
+        logger.info(
+            f"Removing Dataset {ds.dataset_id} (no connected experiments)"
+        )
+
+        annotation = (
+            db.query(Annotation)
+            .filter(Annotation.dataset_id == ds.dataset_id)
+            .first()
+        )
+        if annotation:
+            space = DatasetSpace(str(ds.dataset_id))
+            annotation_file = space.annotation_file_path(annotation.id)
+            if annotation_file.exists():
+                logger.info(
+                    f"Removing annotation file for dataset {ds.dataset_id}"
+                )
+                _safe_unlink(annotation_file)
+
+            db.delete(annotation)
+            logger.info(f"Removed Annotation for dataset {ds.dataset_id}")
+
+        space = DatasetSpace(str(ds.dataset_id))
+        if space.internal_root.exists():
+            logger.info(f"Wiping dataset directory for {ds.dataset_id}")
+            _safe_rmtree(space.internal_root)
+
+        db.delete(ds)
+        deleted += 1
+
+    return deleted
+
+
+def purge_expired_runs(
     db: Session,
     expiration_limit: datetime
-) -> int:
+) -> dict:
+    """
+    Bottom-up purge based on Run.finished_at.
 
-    expired_datasets = db.query(Dataset).filter(
-        Dataset.created_at <= expiration_limit
-    ).all()
+    Order (children → parents):
+      1. Expired runs → remove run output dirs
+      2. Experiments with zero remaining runs → remove workspace
+      3. Datasets with zero connected experiments → remove annotation + dataset space
 
-    count = 0
-    for dataset in expired_datasets:
-        logger.info(f" Processing cleanup for Dataset: {dataset.dataset_id}")
+    Run status is ignored; only finished_at matters. Runs with NULL finished_at
+    (QUEUED/RUNNING) are never deleted.
+    """
+    counts = {"runs": 0, "experiments": 0, "datasets": 0, "annotations": 0}
 
-        space = DatasetSpace(str(dataset.dataset_id))
-        if space.internal_root.exists():
-            shutil.rmtree(space.internal_root)
-            logger.info(f" Wiped core extracted Dataset directories on disk.")
+    expired_runs = find_expired_runs(db, expiration_limit)
 
-        db.delete(dataset)
-        count += 1
+    if not expired_runs:
+        return counts
 
-    return count
+    logger.info(
+        f"Found {len(expired_runs)} expired run(s) "
+        f"(finished_at <= {expiration_limit})"
+    )
+
+    affected_exp_ids: set = set()
+    affected_ds_ids: set = set()
+
+    for run in expired_runs:
+        affected_exp_ids.add(run.run_config.experiment_id)
+        affected_ds_ids.add(run.run_config.dataset_id)
+
+    counts["runs"] = delete_expired_runs(db, expired_runs)
+
+    orphaned_exps = find_orphaned_experiments(db, affected_exp_ids)
+    newly_referenced_ds_ids = delete_orphaned_experiments(db, orphaned_exps)
+    affected_ds_ids.update(newly_referenced_ds_ids)
+    counts["experiments"] = len(orphaned_exps)
+
+    orphaned_datasets = find_orphaned_datasets(db, affected_ds_ids)
+    counts["datasets"] = delete_orphaned_datasets(db, orphaned_datasets)
+
+    return counts
 
 
 def purge_old_staging_files(days_to_keep: int = 3) -> int:
@@ -151,14 +285,17 @@ def run_cleanup(db: Session, expire_after_days: int = 15) -> None:
 
     try:
         purged_staging_folders = purge_old_staging_files(expire_after_days)
-        purged_exps = purge_old_experiments(db, limit_time)
-        purged_data = purge_old_datasets(db, limit_time)
+        result = purge_expired_runs(db, limit_time)
         orphan_count = reconcile_orphan_tusd_uploads(db)
 
         db.commit()
         logger.info(
-            f" Maintenance successful. Purged {purged_exps} Experiments, "
-            f"{purged_data} Datasets, {purged_staging_folders} Staging Folders. "
+            f" Maintenance successful. "
+            f"Purged {result['runs']} Runs, "
+            f"{result['experiments']} Experiments, "
+            f"{result['datasets']} Datasets, "
+            f"{result['annotations']} Annotations, "
+            f"{purged_staging_folders} Staging Folders. "
             f"Found {orphan_count} orphaned tusd uploads."
         )
     except Exception as e:
