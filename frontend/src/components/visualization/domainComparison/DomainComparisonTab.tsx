@@ -23,9 +23,10 @@ import { useComparisonDataset } from '@/context/ComparisonDatasetContext';
 
 interface DomainComparisonTabProps {
   tools: CompareToolSelection[];
+  onEndpointError?: (experimentId?: string) => void;
 }
 
-const DomainComparisonTab: React.FC<DomainComparisonTabProps> = ({ tools }) => {
+const DomainComparisonTab: React.FC<DomainComparisonTabProps> = ({ tools, onEndpointError }) => {
   const { selectedDataset } = useComparisonDataset();
   const [selectedToolA, setSelectedToolA] = useState<CompareToolSelection | null>(null);
   const [selectedToolB, setSelectedToolB] = useState<CompareToolSelection | null>(null);
@@ -114,7 +115,13 @@ const DomainComparisonTab: React.FC<DomainComparisonTabProps> = ({ tools }) => {
 
         setComparisonData(null);
         setSelectedDomain(null);
-        setError(err instanceof Error ? err.message : 'Failed to load domain comparison data.');
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 404 || status === 409) {
+          onEndpointError?.(selectedToolA.experiment_id);
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to load domain comparison data.');
+        }
       } finally {
         if (isActive) {
           setLoading(false);
@@ -127,7 +134,7 @@ const DomainComparisonTab: React.FC<DomainComparisonTabProps> = ({ tools }) => {
     return () => {
       isActive = false;
     };
-  }, [selectedToolA, selectedToolB, selectedDataset]);
+  }, [selectedToolA, selectedToolB, selectedDataset, onEndpointError]);
 
   const selectedToolNames = useMemo(
     () => ({

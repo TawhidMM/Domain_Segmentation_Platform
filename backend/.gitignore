@@ -9,6 +9,9 @@ uploads/
 .DS_Store
 *.txt
 tests/
+!tests/
+tests/*
+!tests/test_run_eligibility.py
 !requirements.txt
 use_cases.txt
 promts.txt

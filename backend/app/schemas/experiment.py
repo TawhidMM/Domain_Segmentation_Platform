@@ -80,6 +80,12 @@ class ExperimentStatusResponse(BaseModel):
     experiment_status: str
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
+    totalRuns: int = 0
+    completedRuns: int = 0
+    failedRuns: int = 0
+    usedRuns: int = 0
+    comparable: bool = False
+    comparableReason: Optional[str] = None
     datasets: List[DatasetWithRunsResponse]
 
     class Config:

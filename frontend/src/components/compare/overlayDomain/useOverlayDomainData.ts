@@ -106,7 +106,11 @@ function buildExperimentOrder(
   }));
 }
 
-export function useOverlayDomainData(tools: OverlayDomainToolSelection[], selectedDataset?: string | null): UseOverlayDomainDataResult {
+export function useOverlayDomainData(
+  tools: OverlayDomainToolSelection[],
+  selectedDataset?: string | null,
+  onEndpointError?: (experimentId?: string) => void,
+): UseOverlayDomainDataResult {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [spots, setSpots] = useState<OverlayDomainSpot[]>([]);
@@ -151,7 +155,13 @@ export function useOverlayDomainData(tools: OverlayDomainToolSelection[], select
 
         setSpots([]);
         setOrderedExperiments([]);
-        setError(err instanceof Error ? err.message : 'Failed to load overlay domain map.');
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 404 || status === 409) {
+          onEndpointError?.(tools[0]?.experiment_id);
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to load overlay domain map.');
+        }
       } finally {
         if (isActive) {
           setLoading(false);
@@ -164,7 +174,7 @@ export function useOverlayDomainData(tools: OverlayDomainToolSelection[], select
     return () => {
       isActive = false;
     };
-  }, [tools, selectedDataset]);
+  }, [tools, selectedDataset, onEndpointError]);
 
   const domainIds = useMemo(() => extractDomainIds(spots), [spots]);
   const domainColorMap = useMemo(() => buildDomainColorMap(domainIds), [domainIds]);

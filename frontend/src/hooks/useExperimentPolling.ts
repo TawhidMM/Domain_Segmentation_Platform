@@ -25,6 +25,7 @@ export function useExperimentPolling({
 }: UseExperimentPollingOptions): { manualRefresh: () => void; isPolling: boolean } {
   const updateExperimentRuns = useExperimentsStore((state) => state.updateExperimentRuns);
   const updateExperimentStatus = useExperimentsStore((state) => state.updateExperimentStatus);
+  const updateExperimentReadiness = useExperimentsStore((state) => state.updateExperimentReadiness);
 
   // Live status from the store - drives polling on/off.
   const status = useExperimentsStore((state) =>
@@ -41,10 +42,18 @@ export function useExperimentPolling({
       const runs = patchRunsWithDetails(current.runs ?? [], experimentDetails);
       updateExperimentRuns(current.id, runs);
       updateExperimentStatus(current.id, experimentDetails.experiment_status);
+      updateExperimentReadiness(current.id, {
+        totalRuns: experimentDetails.totalRuns,
+        completedRuns: experimentDetails.completedRuns,
+        failedRuns: experimentDetails.failedRuns,
+        usedRuns: experimentDetails.usedRuns,
+        comparable: experimentDetails.comparable,
+        comparableReason: experimentDetails.comparableReason,
+      });
     } catch (error) {
       console.error('Failed to poll experiment details:', error);
     }
-  }, [experimentId, updateExperimentRuns, updateExperimentStatus]);
+  }, [experimentId, updateExperimentRuns, updateExperimentStatus, updateExperimentReadiness]);
 
   const isPollingRef = useRef(false);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);

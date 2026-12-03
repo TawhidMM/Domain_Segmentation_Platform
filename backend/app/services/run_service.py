@@ -1,6 +1,8 @@
 import json
+import logging
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -14,15 +16,86 @@ from app.models.experiment import ExperimentStatus, VALID_EXPERIMENT_TRANSITIONS
 from app.services.experiment_service import require_experiment_with_access
 from app.models.run import Run
 from app.repositories import run_config_repository, run_repository, dataset_repository
+from app.services.run_eligibility import (
+    RunEligibility,
+    RunOutputMissing,
+    get_eligible_runs,
+)
 
 MAX_LOG_BYTES = 1024 * 1024
 LOG_READ_CHUNK_SIZE = 64 * 1024
+logger = logging.getLogger(__name__)
 ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 SECRET_RE = re.compile(
     r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization)"
     r"(\s*[:=]\s*)([^\s,;]+)"
 )
 BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+
+
+@dataclass(frozen=True)
+class EligibleRunData:
+    run: Run
+    run_context: RunContext
+    prediction: dict
+    metrics: dict
+
+
+def load_run_outputs(db: Session, run: Run) -> EligibleRunData:
+    run_context = build_run_context(db, run)
+    try:
+        metrics = load_metrics_file(run_context)
+        prediction = load_prediction_file(run_context)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        raise RunOutputMissing from exc
+    except (OSError, ValueError) as exc:
+        raise RunOutputMissing from exc
+    return EligibleRunData(
+        run=run,
+        run_context=run_context,
+        prediction=prediction,
+        metrics=metrics,
+    )
+
+
+def warn_missing_run_output(run: Run) -> None:
+    logger.warning(
+        "Excluding completed run %s from comparison because an output file is missing or unreadable",
+        run.id,
+    )
+
+
+def require_comparable_runs(
+    eligibility: RunEligibility,
+    experiment_id: Optional[str] = None,
+) -> None:
+    if eligibility.non_terminal_runs:
+        detail = "Experiment has runs still in progress"
+        if experiment_id:
+            detail = {
+                "experiment_id": experiment_id,
+                "reason": "in_progress",
+                "message": detail,
+            }
+        raise HTTPException(
+            status_code=409,
+            detail=detail,
+        )
+    if not eligibility.eligible_runs:
+        detail = (
+            "Experiment outputs are unavailable"
+            if eligibility.reason == "data_expired"
+            else "Experiment has no completed runs to compare"
+        )
+        if experiment_id:
+            detail = {
+                "experiment_id": experiment_id,
+                "reason": eligibility.reason,
+                "message": detail,
+            }
+        raise HTTPException(status_code=404, detail=detail)
 
 
 def require_run_with_access(

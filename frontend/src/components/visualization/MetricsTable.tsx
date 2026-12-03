@@ -10,6 +10,7 @@ import {
   Typography,
   Paper,
   Chip,
+  Tooltip,
 } from '@mui/material';
 import { Star } from '@mui/icons-material';
 import { METRIC_CONFIG, getMetricGroups, UNIFIED_CHART_COLORS } from '@/config/metricsConfig';
@@ -268,6 +269,14 @@ const MetricsTable: React.FC<MetricsTableProps> = ({ experimentMetrics, experime
                       const stats = metricsStats[expId]?.[metric.key];
                       const cellContent = stats ? formatMetricWithStd(stats.mean, stats.stdDev, 3) : 'N/A';
                       const isBest = bestByMetric[metric.key]?.includes(expId);
+                      const datasetCounts = experimentMetrics
+                        .find((item) => item.experimentId === expId)
+                        ?.metricsData?.datasetN;
+                      const datasetCountLabel = datasetCounts
+                        ? Object.entries(datasetCounts)
+                            .map(([datasetId, count]) => `${datasetId}: ${count}`)
+                            .join(', ')
+                        : '';
 
                       return (
                         <TableCell
@@ -297,7 +306,12 @@ const MetricsTable: React.FC<MetricsTableProps> = ({ experimentMetrics, experime
                               bgcolor: isBest ? '#fef3c7' : '#f3f4f6',
                             }}
                           >
-                            <span>{cellContent}</span>
+                            <Tooltip
+                              title={datasetCountLabel ? `n per dataset — ${datasetCountLabel}` : ''}
+                              arrow
+                            >
+                              <span>{cellContent}</span>
+                            </Tooltip>
                             <Box
                               sx={{
                                 width: 14,

@@ -59,9 +59,11 @@ export const useComparisonStore = create<ComparisonStore>()(
       getCompareUrl: () => {
         const { basket } = get();
         if (basket.length < 2) return '';
-        const ids = basket.map((exp) => exp.id).join(',');
-        const tokens = basket.map((exp) => exp.token).join(',');
-        return `/compare?jobs=${ids}&tokens=${tokens}`;
+        const params = new URLSearchParams({
+          ids: basket.map((exp) => exp.id).join(','),
+          tokens: basket.map((exp) => exp.token).join(','),
+        });
+        return `/compare?${params.toString()}`;
       },
 
       clear: () => {

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -44,6 +44,25 @@ class ComparisonDatasetsResponseItem(BaseModel):
 
 class ComparisonDatasetsResponse(BaseModel):
     datasets: List[ComparisonDatasetsResponseItem]
+
+
+class ComparisonValidationRequest(BaseModel):
+    experiments: List[ExperimentRequestItem] = Field(min_length=1)
+
+
+class ComparisonValidationItem(BaseModel):
+    id: str
+    name: Optional[str] = None
+    comparable: bool
+    reason: Optional[Literal["in_progress", "no_completed_runs", "not_found", "data_expired"]] = None
+    totalRuns: int = 0
+    completedRuns: int = 0
+    failedRuns: int = 0
+    usedRuns: int = 0
+
+
+class ComparisonValidationResponse(BaseModel):
+    experiments: List[ComparisonValidationItem]
 
 
 # ── Internal context object (service layer only) ─────────────────────────────

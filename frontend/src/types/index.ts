@@ -35,6 +35,12 @@ export interface Experiment {
   result: ExperimentResult | null;
   metrics?: ExperimentMetrics | null;
   runs?: Run[];
+  totalRuns?: number;
+  completedRuns?: number;
+  failedRuns?: number;
+  usedRuns?: number;
+  comparable?: boolean;
+  comparableReason?: RunAvailabilityReason | null;
   datasetParams: DatasetParams;
   annotationIds?: Record<string, string>;
   toolSchema?: ToolSchema;
@@ -180,7 +186,61 @@ export interface ExperimentDetails {
   experiment_status: ExperimentStatus;
   started_at: string | null;
   finished_at: string | null;
+  totalRuns: number;
+  completedRuns: number;
+  failedRuns: number;
+  usedRuns: number;
+  comparable: boolean;
+  comparableReason: RunAvailabilityReason | null;
   datasets: DatasetGroup[];
+}
+
+export type RunAvailabilityReason =
+  | 'in_progress'
+  | 'no_completed_runs'
+  | 'not_found'
+  | 'data_expired';
+
+export interface ComparisonValidationItem {
+  id: string;
+  name: string | null;
+  comparable: boolean;
+  reason: RunAvailabilityReason | null;
+  totalRuns: number;
+  completedRuns: number;
+  failedRuns: number;
+  usedRuns: number;
+}
+
+export interface ComparisonValidationResponse {
+  experiments: ComparisonValidationItem[];
+}
+
+export interface RunMetricValues {
+  silhouette: number;
+  davies_bouldin: number;
+  calinski_harabasz: number;
+  morans_I: number;
+  gearys_C: number;
+  composite_score?: number;
+}
+
+export interface AllExperimentRunMetrics {
+  experiment_id: string;
+  experiment_name: string;
+  runs: Array<{
+    run_id: string;
+    dataset_id: string;
+    seed: number;
+    metrics: RunMetricValues;
+  }>;
+  totalRuns: number;
+  completedRuns: number;
+  failedRuns: number;
+  usedRuns: number;
+  comparable: boolean;
+  datasetN: Record<string, number>;
+  datasetMetrics: Record<string, { n: number; metrics: Partial<RunMetricValues> }>;
 }
 
 export interface RunStatus {

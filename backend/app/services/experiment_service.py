@@ -234,6 +234,11 @@ def build_experiment_details(
     experiment_id: str,
     token: str
 ) -> dict:
+    from app.services.run_service import (
+        get_eligible_runs,
+        load_run_outputs,
+        warn_missing_run_output,
+    )
 
     # Validate access first
     experiment = require_experiment_with_access(db, experiment_id, token)
@@ -251,6 +256,13 @@ def build_experiment_details(
                 "finished_at": run.finished_at,
                 "error_message": run.error_message,
             })
+
+    runs = [run for run_config in experiment.run_configs for run in run_config.runs]
+    eligibility = get_eligible_runs(
+        runs,
+        lambda run: load_run_outputs(db, run),
+        warn_missing_run_output,
+    )
 
     dataset_ids = list(runs_by_dataset.keys())
     dataset_entities = dataset_repository.get_datasets_by_ids(db, dataset_ids)
@@ -276,6 +288,12 @@ def build_experiment_details(
         "experiment_status": experiment.status.value,
         "started_at": experiment.started_at,
         "finished_at": experiment.finished_at,
+        "totalRuns": eligibility.total_runs,
+        "completedRuns": eligibility.completed_runs,
+        "failedRuns": eligibility.failed_runs,
+        "usedRuns": eligibility.used_runs,
+        "comparable": eligibility.comparable,
+        "comparableReason": eligibility.reason,
         "datasets": datasets
     }
 

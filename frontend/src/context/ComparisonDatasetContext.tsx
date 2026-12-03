@@ -15,11 +15,13 @@ const ComparisonDatasetContext = createContext<ComparisonDatasetContextType | un
 interface ComparisonDatasetProviderProps {
   children: ReactNode;
   experiments: Array<{ experiment_id: string; token: string }>;
+  onEndpointError?: (experimentId?: string) => void;
 }
 
 export const ComparisonDatasetProvider: React.FC<ComparisonDatasetProviderProps> = ({
   children,
   experiments,
+  onEndpointError,
 }) => {
   const [datasets, setDatasets] = useState<ComparisonDataset[]>([]);
   const [selectedDataset, setSelectedDataset] = useState<string | null>(null);
@@ -67,7 +69,13 @@ export const ComparisonDatasetProvider: React.FC<ComparisonDatasetProviderProps>
         }
       } catch (err) {
         console.error('Error fetching comparison datasets:', err);
-        setError(err instanceof Error ? err.message : 'Failed to fetch datasets');
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 404 || status === 409) {
+          onEndpointError?.(experiments[0]?.experiment_id);
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to fetch datasets');
+        }
         setDatasets([]);
         setSelectedDataset(null);
       } finally {
@@ -76,7 +84,7 @@ export const ComparisonDatasetProvider: React.FC<ComparisonDatasetProviderProps>
     };
 
     loadDatasets();
-  }, [experiments]);
+  }, [experiments, onEndpointError]);
 
   const value: ComparisonDatasetContextType = {
     datasets,

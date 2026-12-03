@@ -33,7 +33,7 @@ export function useManageComparingExperiments({
         return;
       }
 
-      // Reorder the jobs in the full arrays
+      // Reorder experiment IDs and their aligned tokens together.
       const newExperiments = [...experimentIds];
       const newTokens = [...tokens];
 
@@ -45,7 +45,7 @@ export function useManageComparingExperiments({
 
       // Update URL params with new order
       setSearchParams({
-        jobs: newExperiments.join(','),
+        ids: newExperiments.join(','),
         tokens: newTokens.join(','),
       });
     },
@@ -64,7 +64,7 @@ export function useManageComparingExperiments({
         // Update URL
         const newExperimentsParam = newExperiments.join(',');
         const newTokensParam = newTokens.join(',');
-        setSearchParams({ jobs: newExperimentsParam, tokens: newTokensParam });
+        setSearchParams({ ids: newExperimentsParam, tokens: newTokensParam });
       }
     },
     [experimentIds, tokens, navigate, setSearchParams]

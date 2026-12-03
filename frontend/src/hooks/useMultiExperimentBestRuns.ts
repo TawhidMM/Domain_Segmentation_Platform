@@ -1,5 +1,9 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { ExperimentMetrics, ExperimentResult } from '@/types';
+import {
+  AllExperimentRunMetrics,
+  ExperimentMetrics,
+  ExperimentResult,
+} from '@/types';
 import { fetchAllExperimentRunMetrics, fetchBestRunResult } from '@/services/experimentService';
 
 export interface ExperimentBestRunData {
@@ -8,24 +12,12 @@ export interface ExperimentBestRunData {
   metrics: ExperimentMetrics | null;
   bestRunId: string | null;
   totalRuns: number;
+  completedRuns: number;
+  failedRuns: number;
+  usedRuns: number;
   isLoading: boolean;
   error: string | null;
   errorCode?: number;
-}
-
-export interface AllExperimentRunMetrics {
-  experiment_id: string;
-  tool_name: string;
-  runs: Array<{
-    run_id: string;
-    metrics: {
-      silhouette: number;
-      davies_bouldin: number;
-      calinski_harabasz: number;
-      moran_i: number;
-      geary_c: number;
-    };
-  }>;
 }
 
 export interface ExperimentMetricsData {
@@ -40,6 +32,7 @@ export function useMultiExperimentBestRuns(
   experimentIds: string[],
   tokens: string[],
   datasetId: string | null,
+  onUnavailable?: (experimentId: string) => void,
 ) {
   const [bestRunState, setBestRunState] = useState<{ [expId: string]: ExperimentBestRunData }>({});
   const [metricsState, setMetricsState] = useState<{ [expId: string]: ExperimentMetricsData }>({});
@@ -57,6 +50,9 @@ export function useMultiExperimentBestRuns(
         metrics: null,
         bestRunId: null,
         totalRuns: 0,
+        completedRuns: 0,
+        failedRuns: 0,
+        usedRuns: 0,
         isLoading: true,
         error: null,
       };
@@ -84,6 +80,9 @@ export function useMultiExperimentBestRuns(
             metrics: null,
             bestRunId: null,
             totalRuns: 0,
+            completedRuns: 0,
+            failedRuns: 0,
+            usedRuns: 0,
             isLoading: false,
             error: 'Invalid access token',
             errorCode: 400,
@@ -106,30 +105,79 @@ export function useMultiExperimentBestRuns(
         return;
       }
 
-      try {
-        const [bestRunResponse, allRunsMetrics] = await Promise.all([
-          fetchBestRunResult(experimentId, datasetId, token),
-          fetchAllExperimentRunMetrics(experimentId, token),
-        ]);
+      // Fetch best-run and all-run-metrics independently so a failure in
+      // one does not discard the other's data (e.g. one failed run breaks
+      // the whole request).
+      const [bestRunResult, allRunsMetricsResult] = await Promise.allSettled([
+        fetchBestRunResult(experimentId, datasetId, token),
+        fetchAllExperimentRunMetrics(experimentId, token),
+      ]);
 
-        if (!isMountedRef.current) return;
+      if (!isMountedRef.current) return;
 
-        const bestRunId = bestRunResponse?.run_id || null;
-        const totalRuns = allRunsMetrics?.runs?.length || 0;
+      const normalizeError = (
+        err: unknown
+      ): { message: string; code: number | undefined } => {
+        const e = err as { response?: { status?: number } } | undefined;
+        const code = e?.response?.status;
+        const message =
+          code === 403
+            ? 'Unauthorized access'
+            : code === 404
+              ? 'Experiment not found'
+              : 'Failed to fetch experiment data';
+        return { message, code };
+      };
+      const reportUnavailable = (err: unknown) => {
+        const status = (err as { response?: { status?: number } } | undefined)
+          ?.response?.status;
+        const unavailable = status === 404 || status === 409;
+        if (unavailable) {
+          onUnavailable?.(experimentId);
+        }
+        return unavailable;
+      };
 
+      // ---- Best run result (independent) ----
+      if (bestRunResult.status === 'fulfilled') {
+        const bestRunResponse = bestRunResult.value;
         setBestRunState((prev) => ({
           ...prev,
           [experimentId]: {
+            ...prev[experimentId],
             experimentId,
             result: bestRunResponse?.result || null,
             metrics: bestRunResponse?.metrics || null,
-            bestRunId,
-            totalRuns,
+            bestRunId: bestRunResponse?.run_id || null,
             isLoading: false,
             error: null,
           },
         }));
+      } else {
+        const { message, code } = normalizeError(bestRunResult.reason);
+        const unavailable = reportUnavailable(bestRunResult.reason);
+        console.error(
+          `[useMultiExperimentBestRuns] Best run failed for ${experimentId}:`,
+          bestRunResult.reason
+        );
+        setBestRunState((prev) => ({
+          ...prev,
+          [experimentId]: {
+            ...prev[experimentId],
+            experimentId,
+            result: null,
+            metrics: null,
+            bestRunId: null,
+            isLoading: false,
+            error: unavailable ? null : message,
+            errorCode: code,
+          },
+        }));
+      }
 
+      // ---- All run metrics (independent) ----
+      if (allRunsMetricsResult.status === 'fulfilled') {
+        const allRunsMetrics = allRunsMetricsResult.value;
         setMetricsState((prev) => ({
           ...prev,
           [experimentId]: {
@@ -139,47 +187,37 @@ export function useMultiExperimentBestRuns(
             error: null,
           },
         }));
-      } catch (err) {
-        if (!isMountedRef.current) return;
-
-        const error = err as { response?: { status?: number } };
-        const errorCode = error.response?.status;
-        const errorMsg =
-          errorCode === 403
-            ? 'Unauthorized access'
-            : errorCode === 404
-              ? 'Experiment not found'
-              : 'Failed to fetch experiment data';
-
-        console.error(`[useMultiExperimentBestRuns] Failed for ${experimentId}:`, err);
-
         setBestRunState((prev) => ({
           ...prev,
           [experimentId]: {
-            experimentId,
-            result: null,
-            metrics: null,
-            bestRunId: null,
-            totalRuns: 0,
-            isLoading: false,
-            error: errorMsg,
-            errorCode,
+            ...prev[experimentId],
+            totalRuns: allRunsMetrics.totalRuns,
+            completedRuns: allRunsMetrics.completedRuns,
+            failedRuns: allRunsMetrics.failedRuns,
+            usedRuns: allRunsMetrics.usedRuns,
           },
         }));
-
+      } else {
+        const { message, code } = normalizeError(allRunsMetricsResult.reason);
+        const unavailable = reportUnavailable(allRunsMetricsResult.reason);
+        console.error(
+          `[useMultiExperimentBestRuns] Metrics failed for ${experimentId}:`,
+          allRunsMetricsResult.reason
+        );
         setMetricsState((prev) => ({
           ...prev,
           [experimentId]: {
+            ...prev[experimentId],
             experimentId,
             metricsData: null,
             isLoading: false,
-            error: errorMsg,
-            errorCode,
+            error: unavailable ? null : message,
+            errorCode: code,
           },
         }));
       }
     },
-    [datasetId],
+    [datasetId, onUnavailable],
   );
 
   useEffect(() => {

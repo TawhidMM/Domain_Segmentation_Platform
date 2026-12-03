@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Box, Container, Typography, Chip, Button, CircularProgress, Tabs, Tab, Tooltip } from '@mui/material';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert, Box, Container, Typography, Chip, Button, CircularProgress, Tabs, Tab, Tooltip } from '@mui/material';
 import {
   GridView,
   BarChart as BarChartIcon,
@@ -20,12 +20,112 @@ import MetricsTab from '@/components/visualization/metrics/MetricsTab';
 import SpatialConsensusVisualization from '@/components/visualization/SpatialConsensusVisualization';
 import DomainComparisonTab from '@/components/visualization/domainComparison/DomainComparisonTab';
 import OverlayDomainTab from '@/components/compare/overlayDomain/OverlayDomainTab';
-import { downloadCompareMetricBoxplots, fetchConsensusData } from '@/services/experimentService';
+import {
+  downloadCompareMetricBoxplots,
+  fetchConsensusData,
+  validateComparison,
+} from '@/services/experimentService';
 import { ComparisonDatasetProvider, useComparisonDataset } from '@/context/ComparisonDatasetContext';
 import { toast } from 'sonner';
-import {ConsensusResponse} from "@/types";
+import {
+  ComparisonValidationItem,
+  ConsensusResponse,
+  ExperimentRequest,
+  RunAvailabilityReason,
+} from '@/types';
+import { useComparisonStore } from '@/stores/comparison';
 
-const ComparePageContent: React.FC = () => {
+const MINIMUM_COMPARISON_EXPERIMENTS = 2;
+
+function getErrorDetails(error: unknown): {
+  status?: number;
+  experimentId?: string;
+} {
+  const response = (error as {
+    response?: {
+      status?: number;
+      data?: { detail?: unknown };
+    };
+  } | null)?.response;
+  const detail = response?.data?.detail;
+  const experimentId =
+    detail && typeof detail === 'object' && 'experiment_id' in detail &&
+    typeof detail.experiment_id === 'string'
+      ? detail.experiment_id
+      : undefined;
+  return { status: response?.status, experimentId };
+}
+
+const reasonText: Record<RunAvailabilityReason, string> = {
+  in_progress: 'Runs still in progress',
+  no_completed_runs: 'No completed runs to compare',
+  not_found: 'Experiment not found or access is unavailable',
+  data_expired: 'Experiment output files are unavailable',
+};
+
+interface ComparisonValidationBannerProps {
+  invalidExperiments: ComparisonValidationItem[];
+  validCount: number;
+  onRemoveInvalid: () => void;
+  onGoBack: () => void;
+}
+
+const ComparisonValidationBanner: React.FC<ComparisonValidationBannerProps> = ({
+  invalidExperiments,
+  validCount,
+  onRemoveInvalid,
+  onGoBack,
+}) => (
+  <Alert
+    severity="warning"
+    action={
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+        {validCount >= MINIMUM_COMPARISON_EXPERIMENTS && invalidExperiments.length > 0 && (
+          <Button color="inherit" size="small" onClick={onRemoveInvalid}>
+            Remove invalid and continue
+          </Button>
+        )}
+        <Button color="inherit" size="small" onClick={onGoBack}>
+          Go back
+        </Button>
+      </Box>
+    }
+    sx={{ mx: 2, mt: 2, alignItems: 'center' }}
+  >
+    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+      {invalidExperiments.length > 0
+        ? 'Some experiments can no longer be compared.'
+        : 'At least two comparable experiments are required.'}
+    </Typography>
+    {invalidExperiments.map((experiment) => (
+      <Typography key={experiment.id} variant="body2">
+        {experiment.name || experiment.id}: {experiment.reason ? reasonText[experiment.reason] : 'Unavailable'}
+      </Typography>
+    ))}
+  </Alert>
+);
+
+interface ComparePageContentProps {
+  experimentIds: string[];
+  tokens: string[];
+  validExperiments: ComparisonValidationItem[];
+  invalidExperiments: ComparisonValidationItem[];
+  endpointIssue: boolean;
+  onEndpointError: (experimentId?: string) => void;
+  onRemoveInvalid: () => void;
+  onGoBack: () => void;
+}
+
+const ComparePageContent: React.FC<ComparePageContentProps> = ({
+  experimentIds,
+  tokens,
+  validExperiments,
+  invalidExperiments,
+  endpointIssue,
+  onEndpointError,
+  onRemoveInvalid,
+  onGoBack,
+}) => {
   const [, setSearchParams] = useSearchParams();
   const [isExportingMetrics, setIsExportingMetrics] = useState(false);
   const [activeTab, setActiveTab] = useState<
@@ -55,9 +155,6 @@ const ComparePageContent: React.FC = () => {
   // Get dataset context
   const { selectedDataset } = useComparisonDataset();
 
-  // Parse and validate URL params
-  const { experimentIds, tokens } = useCompareJobsParams();
-
   // Drag and drop functionality
   const { isDragging, isDragOver, handleDragStart, handleDragOver, handleDragLeave, handleDrop, handleDragEnd } =
     useDragAndDrop();
@@ -66,7 +163,12 @@ const ComparePageContent: React.FC = () => {
   const { handleReorderExperiment, handleRemoveExperiment } = useManageComparingExperiments({ experimentIds, tokens, setSearchParams });
 
   // Fetch best-run results and all metrics for experiments
-  const { bestRunState, metricsState } = useMultiExperimentBestRuns(experimentIds, tokens, selectedDataset);
+  const { bestRunState, metricsState } = useMultiExperimentBestRuns(
+    experimentIds,
+    tokens,
+    selectedDataset,
+    onEndpointError,
+  );
 
   const consensusExperiments = useMemo(() => {
     if (experimentIds.length < 2) {
@@ -96,7 +198,13 @@ const ComparePageContent: React.FC = () => {
         setConsensusData(data);
       } catch (error) {
         console.error('Error fetching consensus data:', error);
-        setConsensusError(error instanceof Error ? error.message : 'Unknown error');
+        const details = getErrorDetails(error);
+        if (details.status === 404 || details.status === 409) {
+          onEndpointError(details.experimentId);
+          setConsensusError(null);
+        } else {
+          setConsensusError(error instanceof Error ? error.message : 'Unknown error');
+        }
         setConsensusData(null);
       } finally {
         setConsensusLoading(false);
@@ -104,7 +212,7 @@ const ComparePageContent: React.FC = () => {
     };
 
     loadConsensusData();
-  }, [consensusExperiments, selectedDataset]);
+  }, [consensusExperiments, selectedDataset, onEndpointError]);
 
   const handleDownloadMetrics = useCallback(async () => {
     if (experimentIds.length < 2) {
@@ -140,11 +248,16 @@ const ComparePageContent: React.FC = () => {
       toast.success('Metrics exported successfully!');
     } catch (error) {
       console.error('Failed to export metrics:', error);
-      toast.error('Failed to export metrics. Please try again.');
+      const details = getErrorDetails(error);
+      if (details.status === 404 || details.status === 409) {
+        onEndpointError(details.experimentId);
+      } else {
+        toast.error('Failed to export metrics. Please try again.');
+      }
     } finally {
       setIsExportingMetrics(false);
     }
-  }, [experimentIds, tokens]);
+  }, [experimentIds, tokens, onEndpointError]);
 
   // Filter experiments with results for plot display
   const experimentsWithResults = experimentIds
@@ -155,6 +268,22 @@ const ComparePageContent: React.FC = () => {
     }))
     .filter((exp) => exp.result);
 
+  // Whether any experiment is still fetching best-run/metrics data.
+  const allLoading = experimentIds.some(
+    (expId) =>
+      bestRunState[expId]?.isLoading || metricsState[expId]?.isLoading
+  );
+
+  // First error message once loading has finished for all experiments.
+  const loadError = !allLoading
+    ? experimentIds.reduce((acc: string | null, expId) => {
+        if (acc) return acc;
+        const br = bestRunState[expId];
+        const ms = metricsState[expId];
+        return br?.error || ms?.error || null;
+      }, null)
+    : null;
+
   // Keep the plot width stable while results load so Plotly does not capture
   // a full-width baseline before the grid becomes two columns.
   const gridCols = 2;
@@ -164,6 +293,7 @@ const ComparePageContent: React.FC = () => {
     experimentId: expId,
     experimentName: bestRunState[expId]?.result?.experimentName,
     totalRuns: bestRunState[expId]?.totalRuns || 0,
+    failedRuns: bestRunState[expId]?.failedRuns || 0,
     metricsData: metricsState[expId]?.metricsData || null,
   }));
 
@@ -179,6 +309,19 @@ const ComparePageContent: React.FC = () => {
 
   return (
     <Box sx={{ display: 'flex', height: '100vh', flexDirection: 'column' }}>
+      {endpointIssue && invalidExperiments.length === 0 && (
+        <Alert severity="warning" sx={{ mx: 2, mt: 2 }}>
+          The selected comparison data is unavailable for this dataset. Try selecting another dataset.
+        </Alert>
+      )}
+      {invalidExperiments.length > 0 && (
+        <ComparisonValidationBanner
+          invalidExperiments={invalidExperiments}
+          validCount={validExperiments.length}
+          onRemoveInvalid={onRemoveInvalid}
+          onGoBack={onGoBack}
+        />
+      )}
       {/* Header */}
       <Box
         sx={{
@@ -289,13 +432,24 @@ const ComparePageContent: React.FC = () => {
                     flexDirection: 'column',
                   }}
                 >
-                  <CircularProgress size={48} sx={{ mb: 2 }} />
-                  <Typography variant="h6" sx={{ color: 'text.secondary', mb: 1 }}>
-                    Loading Results
-                  </Typography>
-                  <Typography variant="body2" sx={{ color: 'text.disabled' }}>
-                    Fetching best-run results...
-                  </Typography>
+                  {allLoading ? (
+                    <>
+                      <CircularProgress size={48} sx={{ mb: 2 }} />
+                      <Typography variant="h6" sx={{ color: 'text.secondary', mb: 1 }}>
+                        Loading Results
+                      </Typography>
+                      <Typography variant="body2" sx={{ color: 'text.disabled' }}>
+                        Fetching best-run results...
+                      </Typography>
+                    </>
+                  ) : (
+                    <Typography
+                      variant="body2"
+                      sx={{ color: 'error.main', textAlign: 'center' }}
+                    >
+                      {loadError || 'No results available'}
+                    </Typography>
+                  )}
                 </Box>
               ) : (
                 <Box
@@ -337,9 +491,25 @@ const ComparePageContent: React.FC = () => {
                         }}
                       >
                         <Box sx={{ p: 2, border: '1px solid #e0e0e0', borderRadius: 2 }}>
-                          <Typography variant="h6" sx={{ fontWeight: 700, mb: 0.5 }}>
-                            {exp.result?.experimentName}
-                          </Typography>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+                            <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                              {exp.result?.experimentName}
+                            </Typography>
+                            {(() => {
+                              const counts = validExperiments.find((item) => item.id === exp.id);
+                              const token = tokens[experimentIds.indexOf(exp.id)];
+                              return counts && counts.failedRuns > 0 ? (
+                                <Chip
+                                  component={Link}
+                                  to={`/experiment/${exp.id}?t=${token}`}
+                                  clickable
+                                  size="small"
+                                  label={`${counts.usedRuns} of ${counts.totalRuns} runs used`}
+                                  sx={{ fontSize: '0.7rem' }}
+                                />
+                              ) : null;
+                            })()}
+                          </Box>
                           <SpatialPlot
                             result={exp.result}
                             metrics={exp.metrics}
@@ -370,13 +540,24 @@ const ComparePageContent: React.FC = () => {
                     flexDirection: 'column',
                   }}
                 >
-                  <CircularProgress size={48} sx={{ mb: 2 }} />
-                  <Typography variant="h6" sx={{ color: 'text.secondary', mb: 1 }}>
-                    Loading Metrics
-                  </Typography>
-                  <Typography variant="body2" sx={{ color: 'text.disabled' }}>
-                    Fetching metrics...
-                  </Typography>
+                  {allLoading ? (
+                    <>
+                      <CircularProgress size={48} sx={{ mb: 2 }} />
+                      <Typography variant="h6" sx={{ color: 'text.secondary', mb: 1 }}>
+                        Loading Metrics
+                      </Typography>
+                      <Typography variant="body2" sx={{ color: 'text.disabled' }}>
+                        Fetching metrics...
+                      </Typography>
+                    </>
+                  ) : (
+                    <Typography
+                      variant="body2"
+                      sx={{ color: 'error.main', textAlign: 'center' }}
+                    >
+                      {loadError || 'No results available'}
+                    </Typography>
+                  )}
                 </Box>
               ) : (
                 <MetricsTab
@@ -449,14 +630,20 @@ const ComparePageContent: React.FC = () => {
           {/* Domain Comparison Tab */}
           {activeTab === 'domain-comparison' && (
             <Box sx={{ p: 4, flex: 1, overflow: 'auto' }}>
-              <DomainComparisonTab tools={toolSelections} />
+              <DomainComparisonTab
+                tools={toolSelections}
+                onEndpointError={onEndpointError}
+              />
             </Box>
           )}
 
           {/* Overlay Domain Map Tab */}
           {activeTab === 'overlay-domain-map' && (
             <Box sx={{ p: 4, flex: 1, overflow: 'auto' }}>
-              <OverlayDomainTab tools={toolSelections} />
+              <OverlayDomainTab
+                tools={toolSelections}
+                onEndpointError={onEndpointError}
+              />
             </Box>
           )}
         </Box>
@@ -469,29 +656,138 @@ const ComparePageContent: React.FC = () => {
  * Wrapper component that provides the ComparisonDatasetProvider context
  */
 const ComparePage: React.FC = () => {
-  const { experimentIds: experimentIds, tokens } = useCompareJobsParams();
+  const { experimentIds, tokens } = useCompareJobsParams();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [validationItems, setValidationItems] = useState<ComparisonValidationItem[] | null>(null);
+  const [validationLoading, setValidationLoading] = useState(true);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [endpointIssue, setEndpointIssue] = useState(false);
+  const requestedExperiments = useMemo<ExperimentRequest[]>(
+    () => experimentIds.map((experiment_id, index) => ({
+      experiment_id,
+      token: tokens[index] ?? '',
+    })),
+    [experimentIds, tokens],
+  );
 
-  if (experimentIds.length < 2) {
+  const refreshValidation = useCallback(async () => {
+    if (requestedExperiments.length === 0) {
+      setValidationItems([]);
+      setValidationError(null);
+      setValidationLoading(false);
+      return;
+    }
+
+    setValidationLoading(true);
+    try {
+      const response = await validateComparison(requestedExperiments);
+      setValidationItems(response.experiments);
+      if (response.experiments.some((item) => !item.comparable)) {
+        setEndpointIssue(false);
+      }
+      setValidationError(null);
+    } catch (error) {
+      console.error('Failed to validate comparison:', error);
+      setValidationItems(null);
+      setValidationError('Could not validate these experiments. Go back and try again.');
+    } finally {
+      setValidationLoading(false);
+    }
+  }, [requestedExperiments]);
+
+  useEffect(() => {
+    void refreshValidation();
+  }, [refreshValidation]);
+
+  const handleEndpointError = useCallback(() => {
+    setEndpointIssue(true);
+    void refreshValidation();
+  }, [refreshValidation]);
+
+  const validExperiments = useMemo(
+    () => (validationItems ?? []).filter((item) => item.comparable),
+    [validationItems],
+  );
+  const invalidExperiments = useMemo(
+    () => (validationItems ?? []).filter((item) => !item.comparable),
+    [validationItems],
+  );
+  const validPairs = useMemo(() => {
+    const validIds = new Set(validExperiments.map((item) => item.id));
+    return requestedExperiments.filter((item) => validIds.has(item.experiment_id));
+  }, [requestedExperiments, validExperiments]);
+
+  const handleRemoveInvalid = useCallback(() => {
+    setEndpointIssue(false);
+    const validIds = new Set(validExperiments.map((item) => item.id));
+    const validPairs = requestedExperiments.filter((item) => validIds.has(item.experiment_id));
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('ids', validPairs.map((item) => item.experiment_id).join(','));
+    nextParams.set('tokens', validPairs.map((item) => item.token).join(','));
+    setSearchParams(nextParams, { replace: true });
+    useComparisonStore.getState().removeExperiments(
+      invalidExperiments.map((item) => item.id),
+    );
+  }, [
+    validExperiments,
+    requestedExperiments,
+    searchParams,
+    setSearchParams,
+    invalidExperiments,
+  ]);
+
+  const handleGoBack = useCallback(() => navigate('/'), [navigate]);
+
+  if (validationLoading && validationItems === null) {
     return (
       <Container maxWidth="md" sx={{ py: 6 }}>
         <Box sx={{ textAlign: 'center' }}>
           <CircularProgress size={48} sx={{ mb: 2 }} />
           <Typography variant="body1" sx={{ color: 'text.secondary' }}>
-            Redirecting...
+            Validating experiments...
           </Typography>
         </Box>
       </Container>
     );
   }
 
-  const experiments = experimentIds.map((expId, index) => ({
-    experiment_id: expId,
-    token: tokens[index],
-  }));
+  if (validationError || validExperiments.length < MINIMUM_COMPARISON_EXPERIMENTS) {
+    return (
+      <Container maxWidth="md" sx={{ py: 6 }}>
+        {validationError ? (
+          <Alert severity="error" action={
+            <Button color="inherit" size="small" onClick={handleGoBack}>Go back</Button>
+          }>
+            {validationError}
+          </Alert>
+        ) : (
+          <ComparisonValidationBanner
+            invalidExperiments={invalidExperiments}
+            validCount={validExperiments.length}
+            onRemoveInvalid={handleRemoveInvalid}
+            onGoBack={handleGoBack}
+          />
+        )}
+      </Container>
+    );
+  }
 
   return (
-    <ComparisonDatasetProvider experiments={experiments}>
-      <ComparePageContent />
+    <ComparisonDatasetProvider
+      experiments={validPairs}
+      onEndpointError={handleEndpointError}
+    >
+      <ComparePageContent
+        experimentIds={validPairs.map((item) => item.experiment_id)}
+        tokens={validPairs.map((item) => item.token)}
+        validExperiments={validExperiments}
+        invalidExperiments={invalidExperiments}
+        endpointIssue={endpointIssue}
+        onEndpointError={handleEndpointError}
+        onRemoveInvalid={handleRemoveInvalid}
+        onGoBack={handleGoBack}
+      />
     </ComparisonDatasetProvider>
   );
 };

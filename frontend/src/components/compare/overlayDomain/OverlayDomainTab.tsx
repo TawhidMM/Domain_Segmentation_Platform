@@ -13,13 +13,15 @@ import { useComparisonDataset } from '@/context/ComparisonDatasetContext';
 
 interface OverlayDomainTabProps {
   tools: OverlayDomainToolSelection[];
+  onEndpointError?: (experimentId?: string) => void;
 }
 
 const OVERLAY_SPOT_RADIUS = 8;
 
-const OverlayDomainTab: React.FC<OverlayDomainTabProps> = ({ tools }) => {
+const OverlayDomainTab: React.FC<OverlayDomainTabProps> = ({ tools, onEndpointError }) => {
   const { selectedDataset } = useComparisonDataset();
-  const { loading, error, spots, domainIds, domainColorMap, orderedExperiments } = useOverlayDomainData(tools, selectedDataset);
+  const { loading, error, spots, domainIds, domainColorMap, orderedExperiments } =
+    useOverlayDomainData(tools, selectedDataset, onEndpointError);
   const [hoveredSpot, setHoveredSpot] = useState<OverlayDomainSpot | null>(null);
   const mouseX = useMotionValue(0);
   const mouseY = useMotionValue(0);

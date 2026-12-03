@@ -289,11 +289,19 @@ const FocusPage: React.FC = () => {
     if (isInBasket) {
       removeExperiment(experimentId);
       toast.success('Removed from comparison');
-    } else {
+    } else if (experimentData?.comparable) {
       addExperiment(experimentId, accessToken, experimentData?.experiment_name);
       toast.success('Added to comparison');
     }
-  }, [experimentId, accessToken, isInBasket, addExperiment, removeExperiment, experimentData?.experiment_name]);
+  }, [
+    experimentId,
+    accessToken,
+    isInBasket,
+    addExperiment,
+    removeExperiment,
+    experimentData?.comparable,
+    experimentData?.experiment_name,
+  ]);
 
   const handleDownloadSVG = useCallback(async () => {
     if (!selectedRunId || !accessToken) return;
@@ -709,17 +717,30 @@ const FocusPage: React.FC = () => {
               </Button>
             </Tooltip>
 
-            {status === ExperimentStatus.COMPLETED && (
-              <Tooltip title={isInBasket ? 'Remove this result from the comparing' : 'Add this result to for comparing'}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color={isInBasket ? 'success' : 'primary'}
-                  startIcon={isInBasket ? <Check size={18} /> : <Plus size={18} />}
-                  onClick={handleAddToCompare}
-                >
-                  {isInBasket ? 'Remove' : 'Add to Compare'}
-                </Button>
+            {experimentData && accessToken && (
+              <Tooltip
+                title={
+                  isInBasket
+                    ? 'Remove from comparison'
+                    : experimentData.comparableReason === 'in_progress'
+                      ? 'Runs still in progress'
+                      : experimentData.comparable
+                        ? 'Add to comparison'
+                        : 'No completed runs to compare'
+                }
+              >
+                <span>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color={isInBasket ? 'success' : 'primary'}
+                    startIcon={isInBasket ? <Check size={18} /> : <Plus size={18} />}
+                    onClick={handleAddToCompare}
+                    disabled={!isInBasket && !experimentData.comparable}
+                  >
+                    {isInBasket ? 'Remove' : 'Add to Compare'}
+                  </Button>
+                </span>
               </Tooltip>
             )}
 

@@ -9,6 +9,8 @@ import {
   ExperimentRequest,
   ComparisonDatasetsResponse,
   RunLogsResponse,
+  AllExperimentRunMetrics,
+  ComparisonValidationResponse,
 } from '@/types';
 import type { Experiment, ParamValues } from '@/types';
 import { getSubmitParams } from '@/utils/experimentParams';
@@ -191,17 +193,24 @@ export async function fetchBestRunResult(
 export async function fetchAllExperimentRunMetrics(
   experimentId: string,
   token: string,
-): Promise<any> {
+): Promise<AllExperimentRunMetrics> {
   const res = await axios.post(`/experiments/run-metrics`, {
     experiment_id: experimentId,
     token,
   });
-  return res.data;
+  return res.data as AllExperimentRunMetrics;
 }
 
 export async function fetchComparisonDatasets(experiments: ExperimentRequest[]): Promise<ComparisonDatasetsResponse> {
   const res = await axios.post(`/experiments/comparison/datasets`, { experiments });
   return res.data as ComparisonDatasetsResponse;
+}
+
+export async function validateComparison(
+  experiments: ExperimentRequest[],
+): Promise<ComparisonValidationResponse> {
+  const res = await axios.post(`/experiments/comparison/validate`, { experiments });
+  return res.data as ComparisonValidationResponse;
 }
 
 

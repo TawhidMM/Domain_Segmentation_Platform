@@ -1,12 +1,14 @@
 import json
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.workspace import ExperimentWorkspace
@@ -19,7 +21,9 @@ from app.services.metrics_service import (
 )
 from app.services.run_service import build_run_context, require_run_with_access, check_run_finished, \
     load_prediction_file, load_embeddings_file, get_runs_for_experiment_and_dataset, \
-    load_metrics_file
+    get_runs_for_experiment, get_eligible_runs, load_run_outputs, \
+    require_comparable_runs, warn_missing_run_output
+from app.services.run_eligibility import RunEligibility
 from app.utils.consensus import (
     align_tool_labels,
     build_label_matrix,
@@ -33,6 +37,22 @@ from app.visualization.plot_export import (
 from app.visualization.metric_plots import create_metric_barplot, create_metric_boxplot
 from app.visualization.plot_style import build_global_color_map
 from app.visualization.svg_utils import save_svg, save_as_pdf
+
+
+@dataclass(frozen=True)
+class ExperimentRunsData:
+    runs: list[dict]
+    eligibility: RunEligibility
+    dataset_id: str
+
+    def metadata(self) -> dict:
+        return {
+            "totalRuns": self.eligibility.total_runs,
+            "completedRuns": self.eligibility.completed_runs,
+            "failedRuns": self.eligibility.failed_runs,
+            "usedRuns": self.eligibility.used_runs,
+            "datasetN": self.eligibility.dataset_n,
+        }
 
 
 def _build_prediction_df(
@@ -159,8 +179,24 @@ def export_metric_zip(
     ]
     use_box_plots = not all(count <= 1 for count in run_counts)
 
+    export_metadata = {
+        experiment_id: {
+            "totalRuns": exp_info["totalRuns"],
+            "completedRuns": exp_info["completedRuns"],
+            "failedRuns": exp_info["failedRuns"],
+            "usedRuns": exp_info["usedRuns"],
+            "datasetN": exp_info["datasetN"],
+        }
+        for experiment_id, exp_info in experiment_metrics.items()
+    }
+
     zip_bytes = _build_metric_zip(
-        metrics_by_experiment, csv_content, label_map, color_map, use_box_plots
+        metrics_by_experiment,
+        csv_content,
+        label_map,
+        color_map,
+        use_box_plots,
+        export_metadata,
     )
 
     return zip_bytes, "application/zip", "metric_boxplots.zip"
@@ -230,6 +266,7 @@ def _build_metric_zip(
     label_map: dict,
     color_map: dict,
     use_box_plots: bool = True,
+    export_metadata: dict | None = None,
 ) -> bytes:
 
     with tempfile.TemporaryDirectory(prefix="metric_box_plots_") as temp_dir:
@@ -264,6 +301,8 @@ def _build_metric_zip(
 
         csv_path = temp_path / "metrics_all_runs.csv"
         csv_path.write_text(csv_content)
+        metadata_path = temp_path / "comparison_metadata.json"
+        metadata_path.write_text(json.dumps(export_metadata or {}, indent=2))
 
         # Create a ZIP archive with SVGs, PDFs, and the CSV.
         zip_path = temp_path / "metric.zip"
@@ -273,6 +312,7 @@ def _build_metric_zip(
                 archive.write(plot_path, arcname=plot_path.name)
 
             archive.write(csv_path, arcname=csv_path.name)
+            archive.write(metadata_path, arcname=metadata_path.name)
 
         return zip_path.read_bytes()
 
@@ -280,7 +320,7 @@ def _build_metric_zip(
 def _load_experiment_data(
     db: Session,
     experiment_context: ExperimentContext,
-) -> list[dict]:
+) -> ExperimentRunsData:
 
     # The caller already verifies auth before building ExperimentContext
     runs = get_runs_for_experiment_and_dataset(
@@ -290,29 +330,55 @@ def _load_experiment_data(
         include_experiment=True,
     )
 
-    runs_data = []
-    for run in runs:
-        run_context = build_run_context(db, run)
+    all_runs = get_runs_for_experiment(
+        db,
+        experiment_context.experiment_id,
+        include_experiment=True,
+    )
+    eligibility = get_eligible_runs(
+        all_runs,
+        lambda run: load_run_outputs(db, run),
+        warn_missing_run_output,
+    )
+    require_comparable_runs(eligibility, experiment_context.experiment_id)
 
-        result_json = load_prediction_file(run_context)
+    runs_data = []
+    requested_run_ids = {run.id for run in runs}
+    for eligible in eligibility.eligible_runs:
+        if eligible.run.id not in requested_run_ids:
+            continue
+        result_json = eligible.prediction
         spots_df = pd.DataFrame(result_json["spots"])
         spots_df = spots_df[["barcode", "x", "y", "domain"]]
 
-        metrics = load_metrics_file(run_context)
-
         runs_data.append({
-            "run_id": run.id,
+            "run_id": eligible.run.id,
             "spots_df": spots_df,
-            "metrics": metrics
+            "metrics": eligible.metrics,
         })
 
-    return runs_data
+    if not runs_data:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "experiment_id": experiment_context.experiment_id,
+                "reason": "data_expired",
+                "message": f"No eligible runs for dataset {experiment_context.dataset_id}",
+            },
+        )
+
+    return ExperimentRunsData(
+        runs=runs_data,
+        eligibility=eligibility,
+        dataset_id=experiment_context.dataset_id,
+    )
 
 
 def _save_experiment_consensus_json(
     experiment_id: str,
     dataset_id: str,
     reference_run_id: str,
+    eligible_run_ids: list[str],
     consensus_df: pd.DataFrame
 ) -> None:
 
@@ -325,7 +391,8 @@ def _save_experiment_consensus_json(
             "experiment_id": experiment_id,
             "dataset_id": dataset_id,
             "reference_run": reference_run_id,
-            "num_spots": len(consensus_df)
+            "num_spots": len(consensus_df),
+            "eligible_run_ids": eligible_run_ids,
         },
         "spots": consensus_df[["barcode", "x", "y", "domain"]].to_dict(orient="records")
     }
@@ -357,8 +424,8 @@ def build_domain_comparison(
     consensus_df_a = _load_experiment_consensus(experiment_a_context, runs_results_a)
     consensus_df_b = _load_experiment_consensus(experiment_b_context, runs_results_b)
 
-    score_a = _compute_mean_metric_score(runs_results_a)
-    score_b = _compute_mean_metric_score(runs_results_b)
+    score_a = _compute_mean_metric_score(runs_results_a.runs)
+    score_b = _compute_mean_metric_score(runs_results_b.runs)
 
     merged_aligned_df = align_domains(consensus_df_a, consensus_df_b, score_a, score_b)
 
@@ -367,8 +434,16 @@ def build_domain_comparison(
 
     return {
         "experiments": {
-            "A": {"experiment_id": item_a.experiment_id, "experiment_name": experiment_a.experiment_name},
-            "B": {"experiment_id": item_b.experiment_id, "experiment_name": experiment_b.experiment_name}
+            "A": {
+                "experiment_id": item_a.experiment_id,
+                "experiment_name": experiment_a.experiment_name,
+                **runs_results_a.metadata(),
+            },
+            "B": {
+                "experiment_id": item_b.experiment_id,
+                "experiment_name": experiment_b.experiment_name,
+                **runs_results_b.metadata(),
+            }
         },
         "spots": spots,
         "domain_metrics": domain_metrics
@@ -448,7 +523,10 @@ def build_consensus_predictions(
         "metadata": {
             "num_experiments": len(experiment_consensuses),
             "reference_experiment_id": final_consensus["reference_experiment_id"],
-            "num_spots": len(spots_output)
+            "num_spots": len(spots_output),
+            "experiments": [
+                exp["run_metadata"] for exp in experiment_consensuses
+            ],
         },
         "spots": spots_output
     }
@@ -493,6 +571,7 @@ def build_overlay_domain_map(
 
     return {
         "tools": [exp["experiment_name"] for exp in experiment_data],
+        "metadata": [exp["run_metadata"] for exp in experiment_data],
         "spots": spots
     }
 
@@ -518,13 +597,18 @@ def _load_experiment_consensus_data(
 
         consensus_df = _load_experiment_consensus(experiment_context, runs_data)
 
-        mean_metric_score = _compute_mean_metric_score(runs_data)
+        mean_metric_score = _compute_mean_metric_score(runs_data.runs)
 
         experiment_data.append({
             "experiment_id": exp_item.experiment_id,
             "experiment_name": experiment.experiment_name,
             "consensus_df": consensus_df,
-            "mean_metric_score": mean_metric_score
+            "mean_metric_score": mean_metric_score,
+            "run_metadata": {
+                "experiment_id": exp_item.experiment_id,
+                "experiment_name": experiment.experiment_name,
+                **runs_data.metadata(),
+            },
         })
 
     return experiment_data
@@ -586,32 +670,36 @@ def _align_experiments_to_reference(
 
 def _load_experiment_consensus(
     experiment_context: ExperimentContext,
-    runs_data: list[dict],
+    runs_data: ExperimentRunsData,
 ) -> pd.DataFrame:
 
     workspace = ExperimentWorkspace(experiment_context.experiment_id)
     consensus_file_path = workspace.consensus_file(experiment_context.dataset_id)
+    eligible_run_ids = [run["run_id"] for run in runs_data.runs]
 
     if not consensus_file_path.exists():
         consensus_df = compute_experiment_consensus(experiment_context, runs_data)
     else:
         payload = json.loads(consensus_file_path.read_text())
-
-        consensus_df = pd.DataFrame(payload["spots"])[["barcode", "x", "y", "domain"]]
+        cached_run_ids = payload.get("metadata", {}).get("eligible_run_ids")
+        if cached_run_ids != eligible_run_ids:
+            consensus_df = compute_experiment_consensus(experiment_context, runs_data)
+        else:
+            consensus_df = pd.DataFrame(payload["spots"])[["barcode", "x", "y", "domain"]]
 
     return consensus_df
 
 
 def compute_experiment_consensus(
     experiment_context: ExperimentContext,
-    runs_data: list[dict],
+    runs_data: ExperimentRunsData,
 ) -> pd.DataFrame:
 
-    run_dfs = [run["spots_df"] for run in runs_data]
+    run_dfs = [run["spots_df"] for run in runs_data.runs]
 
     labels_matrix, common_barcodes = build_label_matrix(run_dfs)
 
-    reference_idx = _select_reference_run(runs_data)
+    reference_idx = _select_reference_run(runs_data.runs)
 
     consensus_labels, _ = _compute_consensus(
         labels_matrix=labels_matrix,
@@ -619,7 +707,7 @@ def compute_experiment_consensus(
     )
 
     # Carry x, y from the reference run
-    reference_spots_df = runs_data[reference_idx]["spots_df"].set_index("barcode")
+    reference_spots_df = runs_data.runs[reference_idx]["spots_df"].set_index("barcode")
     xy = reference_spots_df.loc[common_barcodes, ["x", "y"]]
 
     experiment_consensus_df = pd.DataFrame({
@@ -632,7 +720,8 @@ def compute_experiment_consensus(
     _save_experiment_consensus_json(
         experiment_id=experiment_context.experiment_id,
         dataset_id=experiment_context.dataset_id,
-        reference_run_id=runs_data[reference_idx]["run_id"],
+        reference_run_id=runs_data.runs[reference_idx]["run_id"],
+        eligible_run_ids=[run["run_id"] for run in runs_data.runs],
         consensus_df=experiment_consensus_df
     )
 

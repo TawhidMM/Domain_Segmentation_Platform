@@ -17,6 +17,12 @@ export interface ExperimentsActions {
   setActiveExperiment: (id: string | null) => void;
   updateExperimentRuns: (experimentId: string, runs: Run[]) => void;
   updateExperimentStatus: (experimentId: string, status: ExperimentStatus) => void;
+  updateExperimentReadiness: (
+    experimentId: string,
+    readiness: Pick<Experiment,
+      'totalRuns' | 'completedRuns' | 'failedRuns' | 'usedRuns' | 'comparable' | 'comparableReason'
+    >
+  ) => void;
   fillRunIds: (experimentId: string, runsByDataset: DatasetRunMapping[]) => void;
   updateExperiment: (
     experimentId: string,
@@ -178,6 +184,13 @@ export const useExperimentsStore = create<ExperimentsStore>()(
         updateExperimentStatus: (experimentId: string, status: ExperimentStatus) => {
           set((prev) => ({
             experiments: prev.experiments.map((e) => e.id === experimentId ? { ...e, status } : e),
+          }));
+        },
+        updateExperimentReadiness: (experimentId, readiness) => {
+          set((prev) => ({
+            experiments: prev.experiments.map((e) =>
+              e.id === experimentId ? { ...e, ...readiness } : e
+            ),
           }));
         },
         fillRunIds: (experimentId: string, runsByDataset: DatasetRunMapping[]) => {

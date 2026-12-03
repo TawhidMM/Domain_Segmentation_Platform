@@ -1,4 +1,3 @@
-import json
 from io import BytesIO
 
 from fastapi import APIRouter, HTTPException, Depends, Request, status
@@ -13,6 +12,7 @@ from app.schemas.comparison import (
     ComparisonMetricsRequest,
     ComparisonRequest,
     ExperimentMetricsRequest,
+    ComparisonValidationRequest,
 )
 from app.schemas.experiment import (
     BestRunResponse,
@@ -114,15 +114,12 @@ def get_best_run_result(
     request: DomainComparisonItem,
     db: Session = Depends(get_db)
 ):
-    best_run_context = metrics_service.select_best_run_for_experiment(db, request)
-
-    result = json.loads(best_run_context.result_file.read_text())
-    metrics = json.loads(best_run_context.metrics_file.read_text())
+    best_run = metrics_service.select_best_run_for_experiment(db, request)
 
     return BestRunResponse(
-        run_id=best_run_context.run_id,
-        result=result,
-        metrics=metrics,
+        run_id=best_run.run.id,
+        result=best_run.prediction,
+        metrics=best_run.metrics,
     )
 
 
@@ -150,6 +147,17 @@ def discover_comparison_datasets(
     db: Session = Depends(get_db)
 ):
     return comparison_service.discover_datasets_for_comparison(db=db, request=request)
+
+
+@router.post("/comparison/validate")
+def validate_comparison(
+    request: ComparisonValidationRequest,
+    db: Session = Depends(get_db)
+):
+    return comparison_service.validate_experiments_for_comparison(
+        db=db,
+        request=request,
+    )
 
 
 @router.post("/compare/overlay-domain-map")

@@ -1,5 +1,5 @@
-import { useMemo, useEffect } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 interface CompareJobsParams {
   experimentIds: string[];
@@ -8,41 +8,28 @@ interface CompareJobsParams {
 }
 
 /**
- * Custom hook for parsing and validating compare jobs URL parameters
- * Handles automatic redirection for invalid states
+ * Parses the URL-selected experiments and their aligned access tokens.
  */
 export function useCompareJobsParams(): CompareJobsParams {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
 
-  const jobsParam = searchParams.get('jobs');
+  const idsParam = searchParams.get('ids');
   const tokensParam = searchParams.get('tokens');
 
-  const { jobIds, tokens, isValid } = useMemo(() => {
-    if (!jobsParam || !tokensParam) {
-      return { jobIds: [], tokens: [], isValid: false };
+  const { experimentIds, tokens, isValid } = useMemo(() => {
+    if (!idsParam) {
+      return { experimentIds: [], tokens: [], isValid: false };
     }
 
-    const jobs = jobsParam.split(',').filter(Boolean);
-    const toks = tokensParam.split(',').filter(Boolean);
+    const ids = idsParam.split(',').filter(Boolean);
+    const parsedTokens = tokensParam?.split(',') ?? [];
 
-    const valid = jobs.length === toks.length && jobs.length >= 2;
+    return {
+      experimentIds: ids,
+      tokens: parsedTokens,
+      isValid: ids.length >= 2 && ids.length === parsedTokens.length,
+    };
+  }, [idsParam, tokensParam]);
 
-    return { jobIds: jobs, tokens: toks, isValid: valid };
-  }, [jobsParam, tokensParam]);
-
-  // Redirect if invalid or < 2 jobs
-  useEffect(() => {
-    if (!isValid) {
-      if (jobIds.length === 1) {
-        // Redirect to single job focus page
-        navigate(`/experiment/${jobIds[0]}?t=${tokens[0]}`);
-      } else {
-        // Redirect to home
-        navigate('/');
-      }
-    }
-  }, [isValid, jobIds, tokens, navigate]);
-
-  return { experimentIds: jobIds, tokens, isValid };
+  return { experimentIds, tokens, isValid };
 }
