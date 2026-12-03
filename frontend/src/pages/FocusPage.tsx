@@ -289,9 +289,21 @@ const FocusPage: React.FC = () => {
     if (isInBasket) {
       removeExperiment(experimentId);
       toast.success('Removed from comparison');
-    } else if (experimentData?.comparable) {
-      addExperiment(experimentId, accessToken, experimentData?.experiment_name);
-      toast.success('Added to comparison');
+    } else if (experimentData?.datasets) {
+      const allRuns = experimentData.datasets.flatMap((ds) => ds.runs ?? []);
+      const hasActiveRuns = allRuns.some(
+        (r) => r.status === ExperimentStatus.QUEUED || r.status === ExperimentStatus.RUNNING
+      );
+      const hasCompletedRuns = allRuns.some((r) => r.status === ExperimentStatus.COMPLETED);
+
+      if (hasActiveRuns) {
+        toast.error('Cannot add to comparison: Runs still in progress');
+      } else if (!hasCompletedRuns) {
+        toast.error('Cannot add to comparison: No completed runs to compare');
+      } else {
+        addExperiment(experimentId, accessToken, experimentData?.experiment_name);
+        toast.success('Added to comparison');
+      }
     }
   }, [
     experimentId,
@@ -299,7 +311,7 @@ const FocusPage: React.FC = () => {
     isInBasket,
     addExperiment,
     removeExperiment,
-    experimentData?.comparable,
+    experimentData?.datasets,
     experimentData?.experiment_name,
   ]);
 
@@ -565,6 +577,25 @@ const FocusPage: React.FC = () => {
     );
   };
 
+  // Compute comparison eligibility from run statuses (client-side, no backend round-trip)
+  let canCompare = false;
+  let compareBlockReason: string | null = null;
+  if (experimentData?.datasets) {
+    const allRuns = experimentData.datasets.flatMap((ds) => ds.runs ?? []);
+    const hasActiveRuns = allRuns.some(
+      (r) => r.status === ExperimentStatus.QUEUED || r.status === ExperimentStatus.RUNNING
+    );
+    const hasCompletedRuns = allRuns.some((r) => r.status === ExperimentStatus.COMPLETED);
+    canCompare = !hasActiveRuns && hasCompletedRuns;
+    if (!canCompare) {
+      if (hasActiveRuns) {
+        compareBlockReason = 'Runs still in progress';
+      } else if (!hasCompletedRuns) {
+        compareBlockReason = 'No completed runs to compare';
+      }
+    }
+  }
+
   return (
     <Box sx={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
       {/* Left Sidebar - Dataset/Run Explorer */}
@@ -722,11 +753,9 @@ const FocusPage: React.FC = () => {
                 title={
                   isInBasket
                     ? 'Remove from comparison'
-                    : experimentData.comparableReason === 'in_progress'
-                      ? 'Runs still in progress'
-                      : experimentData.comparable
-                        ? 'Add to comparison'
-                        : 'No completed runs to compare'
+                    : canCompare
+                      ? 'Add to comparison'
+                      : compareBlockReason ?? 'Cannot add to comparison'
                 }
               >
                 <span>
@@ -736,7 +765,7 @@ const FocusPage: React.FC = () => {
                     color={isInBasket ? 'success' : 'primary'}
                     startIcon={isInBasket ? <Check size={18} /> : <Plus size={18} />}
                     onClick={handleAddToCompare}
-                    disabled={!isInBasket && !experimentData.comparable}
+                    disabled={!isInBasket && !canCompare}
                   >
                     {isInBasket ? 'Remove' : 'Add to Compare'}
                   </Button>

@@ -71,10 +71,6 @@ def validate_experiments_for_comparison(
             name=experiment.experiment_name,
             comparable=eligibility.comparable,
             reason=eligibility.reason,
-            totalRuns=eligibility.total_runs,
-            completedRuns=eligibility.completed_runs,
-            failedRuns=eligibility.failed_runs,
-            usedRuns=eligibility.used_runs,
         ))
 
     return ComparisonValidationResponse(experiments=results)

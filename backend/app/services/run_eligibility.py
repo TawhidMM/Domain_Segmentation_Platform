@@ -1,8 +1,5 @@
 from dataclasses import dataclass
-from typing import Any, Callable, Generic, TypeVar
-
-
-EligibleOutput = TypeVar("EligibleOutput")
+from typing import Any, Callable
 
 
 class RunOutputMissing(Exception):
@@ -10,8 +7,8 @@ class RunOutputMissing(Exception):
 
 
 @dataclass(frozen=True)
-class RunEligibility(Generic[EligibleOutput]):
-    eligible_runs: list[EligibleOutput]
+class RunEligibility:
+    eligible_runs: list[Any]
     excluded_runs: list[Any]
     non_terminal_runs: list[Any]
     missing_output_runs: list[Any]
@@ -48,9 +45,9 @@ class RunEligibility(Generic[EligibleOutput]):
 
 def get_eligible_runs(
     runs: list[Any],
-    load_outputs: Callable[[Any], EligibleOutput],
+    load_outputs: Callable[[Any], Any],
     warn_missing_output: Callable[[Any], None],
-) -> RunEligibility[EligibleOutput]:
+) -> RunEligibility:
     non_terminal_runs = [
         run for run in runs
         if getattr(run.status, "value", run.status) in ("queued", "running")

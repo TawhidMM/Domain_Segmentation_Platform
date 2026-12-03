@@ -55,10 +55,6 @@ class ComparisonValidationItem(BaseModel):
     name: Optional[str] = None
     comparable: bool
     reason: Optional[Literal["in_progress", "no_completed_runs", "not_found", "data_expired"]] = None
-    totalRuns: int = 0
-    completedRuns: int = 0
-    failedRuns: int = 0
-    usedRuns: int = 0
 
 
 class ComparisonValidationResponse(BaseModel):

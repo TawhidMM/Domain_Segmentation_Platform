@@ -37,8 +37,6 @@ export interface Experiment {
   runs?: Run[];
   totalRuns?: number;
   completedRuns?: number;
-  failedRuns?: number;
-  usedRuns?: number;
   comparable?: boolean;
   comparableReason?: RunAvailabilityReason | null;
   datasetParams: DatasetParams;
@@ -188,8 +186,6 @@ export interface ExperimentDetails {
   finished_at: string | null;
   totalRuns: number;
   completedRuns: number;
-  failedRuns: number;
-  usedRuns: number;
   comparable: boolean;
   comparableReason: RunAvailabilityReason | null;
   datasets: DatasetGroup[];
@@ -206,10 +202,6 @@ export interface ComparisonValidationItem {
   name: string | null;
   comparable: boolean;
   reason: RunAvailabilityReason | null;
-  totalRuns: number;
-  completedRuns: number;
-  failedRuns: number;
-  usedRuns: number;
 }
 
 export interface ComparisonValidationResponse {
@@ -249,6 +241,8 @@ export interface RunStatus {
   started_at: string | null;
   finished_at: string | null;
   error_message: string | null;
+  excluded: boolean;
+  exclusionReason: RunAvailabilityReason | null;
 }
 
 export interface Run {

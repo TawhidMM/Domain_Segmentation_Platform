@@ -16,9 +16,11 @@ interface CompareIconButtonProps {
     accessToken?: string;
     experimentName?: string;
     status: ExperimentStatus;
+    totalRuns?: number;
+    completedRuns?: number;
+    datasets?: Array<{ dataset_id: string; runs: Array<{ run_id: string; seed: number; status: ExperimentStatus; excluded?: boolean; exclusionReason?: string }> }>;
     comparable?: boolean;
     comparableReason?: string | null;
-    runs?: Array<{ status: ExperimentStatus }>;
   };
   selected: boolean;
 }
@@ -27,14 +29,44 @@ const CompareIconButton: React.FC<CompareIconButtonProps> = ({ exp, selected }) 
   const basket = useComparisonStore((state) => state.basket);
   const addExperiment = useComparisonStore((state) => state.addExperiment);
   const removeExperiment = useComparisonStore((state) => state.removeExperiment);
-  const isComparable = exp.comparable === true;
-  const isInProgress =
-    exp.comparableReason === 'in_progress' ||
-    exp.status === ExperimentStatus.QUEUED ||
-    exp.status === ExperimentStatus.RUNNING ||
-    exp.runs?.some((run) =>
-      run.status === ExperimentStatus.QUEUED || run.status === ExperimentStatus.RUNNING
-    ) === true;
+
+  const runs = exp.runs ?? [];
+  const hasActiveRuns = runs.some(
+    (run) => run.status === ExperimentStatus.QUEUED || run.status === ExperimentStatus.RUNNING
+  );
+  const hasCompletedRuns = runs.some((run) => run.status === ExperimentStatus.COMPLETED);
+  const canCompare = !hasActiveRuns && hasCompletedRuns && (exp.comparable ?? false);
+
+  let blockReason: string | null = null;
+  if (!canCompare) {
+    if (hasActiveRuns) {
+      blockReason = 'Runs still in progress';
+    } else if (!hasCompletedRuns) {
+      blockReason = 'No completed runs to compare';
+    }
+  }
+
+  // Compute per-dataset exclusion warnings
+  let datasetWarnings: string[] = [];
+  if (exp.datasets && exp.comparable !== false) {
+    const datasetRunGroups = exp.datasets;
+    for (const ds of datasetRunGroups) {
+      const dsRuns = ds.runs ?? [];
+      const excludedCount = dsRuns.filter((r) => r.excluded).length;
+      const totalCount = dsRuns.length;
+      if (excludedCount > 0) {
+        const excludedSeeds = dsRuns
+          .filter((r) => r.excluded)
+          .map((r) => r.seed)
+          .sort();
+        datasetWarnings.push(
+          `Dataset ${ds.dataset_id}: ${excludedCount} of ${totalCount} runs excluded (seeds: ${excludedSeeds.join(
+            ', '
+          )})`
+        );
+      }
+    }
+  }
 
   const isInBasket = exp.experimentId ? basket.some((job) => job.id === exp.experimentId) : false;
 
@@ -43,7 +75,7 @@ const CompareIconButton: React.FC<CompareIconButtonProps> = ({ exp, selected }) 
     if (!exp.experimentId || !exp.accessToken) return;
     if (isInBasket) {
       removeExperiment(exp.experimentId);
-    } else if (isComparable) {
+    } else if (canCompare) {
       addExperiment(exp.experimentId, exp.accessToken, exp.experimentName);
     }
   };
@@ -54,11 +86,9 @@ const CompareIconButton: React.FC<CompareIconButtonProps> = ({ exp, selected }) 
 
   const title = isInBasket
     ? 'Remove from comparison'
-    : isComparable
+    : canCompare
       ? 'Add to comparison'
-      : isInProgress
-        ? 'Runs still in progress'
-        : 'No completed runs to compare';
+      : blockReason ?? 'Cannot add to comparison';
 
   return (
     <Tooltip title={title}>
@@ -66,7 +96,7 @@ const CompareIconButton: React.FC<CompareIconButtonProps> = ({ exp, selected }) 
         <IconButton
           size="small"
           onClick={handleClick}
-          disabled={!isInBasket && !isComparable}
+          disabled={!isInBasket && !canCompare}
           aria-label={title}
           sx={{
             ml: 0.5,
@@ -82,6 +112,16 @@ const CompareIconButton: React.FC<CompareIconButtonProps> = ({ exp, selected }) 
           <GridView fontSize="small" />
         </IconButton>
       </span>
+      {datasetWarnings.length > 0 && (
+        <Box sx={{ mt: 1, fontSize: '0.7rem', color: 'text.secondary' }}>
+          {datasetWarnings.map((warn, i) => (
+            <React.Fragment key={i}>
+              <React.TextNode>{warn}</React.TextNode>
+              {i < datasetWarnings.length - 1 && <React.TextNode>{'. '}</React.TextNode>}
+            </React.Fragment>
+          ))}
+        </Box>
+      )}
     </Tooltip>
   );
 };
@@ -90,7 +130,6 @@ const ExperimentsList: React.FC = () => {
   const { experiments, activeExperimentId, setActiveExperiment, removeExperiment } = useApp();
   const updateExperimentRuns = useExperimentsStore((state) => state.updateExperimentRuns);
   const updateExperimentStatus = useExperimentsStore((state) => state.updateExperimentStatus);
-  const updateExperimentReadiness = useExperimentsStore((state) => state.updateExperimentReadiness);
   const submittedExperimentsKey = experiments
     .filter((experiment) => experiment.experimentId && experiment.accessToken)
     .map((experiment) => `${experiment.id}:${experiment.experimentId}:${experiment.accessToken}`)
@@ -128,14 +167,6 @@ const ExperimentsList: React.FC = () => {
           patchRunsWithDetails(experiment.runs ?? [], details),
         );
         updateExperimentStatus(experiment.id, details.experiment_status);
-        updateExperimentReadiness(experiment.id, {
-          totalRuns: details.totalRuns,
-          completedRuns: details.completedRuns,
-          failedRuns: details.failedRuns,
-          usedRuns: details.usedRuns,
-          comparable: details.comparable,
-          comparableReason: details.comparableReason,
-        });
         hasActiveRuns ||= details.experiment_status === ExperimentStatus.QUEUED ||
           details.experiment_status === ExperimentStatus.RUNNING;
       }
@@ -154,7 +185,6 @@ const ExperimentsList: React.FC = () => {
     submittedExperimentsKey,
     updateExperimentRuns,
     updateExperimentStatus,
-    updateExperimentReadiness,
   ]);
 
   if (experiments.length === 0) {

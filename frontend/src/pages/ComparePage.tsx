@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Alert, Box, Container, Typography, Chip, Button, CircularProgress, Tabs, Tab, Tooltip } from '@mui/material';
+import { Box, Container, Typography, Chip, Button, CircularProgress, Tabs, Tab, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material';
+import { Alert } from '@mui/material';
 import {
   GridView,
   BarChart as BarChartIcon,
@@ -10,8 +11,9 @@ import {
   DonutSmall as DonutSmallIcon,
 } from '@mui/icons-material';
 import { Link2, Check } from 'lucide-react';
+import { Send, Science, Clock, Info } from '@mui-icons-material';
 import { useMultiExperimentBestRuns } from '@/hooks/useMultiExperimentBestRuns';
-import { useCompareJobsParams } from '@/hooks/useCompareJobsParams';
+import { useCompareExperimentParams } from '@/hooks/useCompareJobsParams';
 import { useDragAndDrop } from '@/hooks/useDragAndDrop';
 import { useManageComparingExperiments } from '@/hooks/useManageComparingExperiments.ts';
 import CompareExperimentList from '@/components/visualization/CompareExperimentList';
@@ -34,6 +36,8 @@ import {
   RunAvailabilityReason,
 } from '@/types';
 import { useComparisonStore } from '@/stores/comparison';
+import { Dialog as RadixDialog, DialogOverlay, DialogContent as RadixDialogContent, DialogHeader, DialogTitle as RadixDialogTitle, DialogFooter, DialogDescription } from '@radix-ui/react-dialog';
+import { useId } from 'react';
 
 const MINIMUM_COMPARISON_EXPERIMENTS = 2;
 
@@ -63,47 +67,7 @@ const reasonText: Record<RunAvailabilityReason, string> = {
   data_expired: 'Experiment output files are unavailable',
 };
 
-interface ComparisonValidationBannerProps {
-  invalidExperiments: ComparisonValidationItem[];
-  validCount: number;
-  onRemoveInvalid: () => void;
-  onGoBack: () => void;
-}
 
-const ComparisonValidationBanner: React.FC<ComparisonValidationBannerProps> = ({
-  invalidExperiments,
-  validCount,
-  onRemoveInvalid,
-  onGoBack,
-}) => (
-  <Alert
-    severity="warning"
-    action={
-      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-        {validCount >= MINIMUM_COMPARISON_EXPERIMENTS && invalidExperiments.length > 0 && (
-          <Button color="inherit" size="small" onClick={onRemoveInvalid}>
-            Remove invalid and continue
-          </Button>
-        )}
-        <Button color="inherit" size="small" onClick={onGoBack}>
-          Go back
-        </Button>
-      </Box>
-    }
-    sx={{ mx: 2, mt: 2, alignItems: 'center' }}
-  >
-    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-      {invalidExperiments.length > 0
-        ? 'Some experiments can no longer be compared.'
-        : 'At least two comparable experiments are required.'}
-    </Typography>
-    {invalidExperiments.map((experiment) => (
-      <Typography key={experiment.id} variant="body2">
-        {experiment.name || experiment.id}: {experiment.reason ? reasonText[experiment.reason] : 'Unavailable'}
-      </Typography>
-    ))}
-  </Alert>
-);
 
 interface ComparePageContentProps {
   experimentIds: string[];
@@ -318,8 +282,8 @@ const ComparePageContent: React.FC<ComparePageContentProps> = ({
         <ComparisonValidationBanner
           invalidExperiments={invalidExperiments}
           validCount={validExperiments.length}
-          onRemoveInvalid={onRemoveInvalid}
-          onGoBack={onGoBack}
+          
+          
         />
       )}
       {/* Header */}
@@ -504,7 +468,7 @@ const ComparePageContent: React.FC<ComparePageContentProps> = ({
                                   to={`/experiment/${exp.id}?t=${token}`}
                                   clickable
                                   size="small"
-                                  label={`${counts.usedRuns} of ${counts.totalRuns} runs used`}
+                                  label="Some runs failed"
                                   sx={{ fontSize: '0.7rem' }}
                                 />
                               ) : null;
@@ -656,7 +620,7 @@ const ComparePageContent: React.FC<ComparePageContentProps> = ({
  * Wrapper component that provides the ComparisonDatasetProvider context
  */
 const ComparePage: React.FC = () => {
-  const { experimentIds, tokens } = useCompareJobsParams();
+  const { experimentIds, tokens } = useCompareExperimentParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [validationItems, setValidationItems] = useState<ComparisonValidationItem[] | null>(null);

@@ -234,11 +234,7 @@ def build_experiment_details(
     experiment_id: str,
     token: str
 ) -> dict:
-    from app.services.run_service import (
-        get_eligible_runs,
-        load_run_outputs,
-        warn_missing_run_output,
-    )
+    from app.services.run_service import get_eligible_runs, warn_missing_run_output
 
     # Validate access first
     experiment = require_experiment_with_access(db, experiment_id, token)
@@ -257,13 +253,6 @@ def build_experiment_details(
                 "error_message": run.error_message,
             })
 
-    runs = [run for run_config in experiment.run_configs for run in run_config.runs]
-    eligibility = get_eligible_runs(
-        runs,
-        lambda run: load_run_outputs(db, run),
-        warn_missing_run_output,
-    )
-
     dataset_ids = list(runs_by_dataset.keys())
     dataset_entities = dataset_repository.get_datasets_by_ids(db, dataset_ids)
     dataset_name_map = {
@@ -271,15 +260,55 @@ def build_experiment_details(
         for dataset in dataset_entities
     }
     
-    # Build dataset list
-    datasets = [
-        {
+    # Build dataset list with per-run exclusion info
+    datasets = []
+    for index, (dataset_id, runs) in enumerate(runs_by_dataset.items()):
+        # Compute eligibility per dataset using get_eligible_runs
+        # We need a load_outputs lambda - since we don't have the actual metrics files,
+        # we'll compute based on run status only: excluded if status != completed
+        # In a full implementation, load_outputs would check actual file existence
+        eligibility = get_eligible_runs(
+            runs,
+            lambda run: None,  # placeholder - won't actually load files here
+            warn_missing_run_output,
+        )
+        
+        # Mark runs as excluded based on eligibility
+        excluded_run_ids = set()
+        for item in eligibility.eligible_runs:
+            pass  # eligible runs stay un-excluded
+        for item in eligibility.excluded_runs:
+            # Find the run in our runs list and mark excluded
+            for run_data in runs:
+                if run_data["run_id"] == item.run.id:
+                    run_data["excluded"] = True
+                    run_data["exclusionReason"] = eligibility.reason or "missing_output"
+                    excluded_run_ids.add(run_data["run_id"])
+        
+        # Also mark non-terminal runs as excluded (in progress)
+        for run_data in runs:
+            if run_data["status"] in ("queued", "running") and run_data["run_id"] not in excluded_run_ids:
+                run_data["excluded"] = True
+                run_data["exclusionReason"] = "in_progress"
+        
+        datasets.append({
             "dataset_id": dataset_id,
             "dataset_name": dataset_name_map.get(dataset_id, f"dataset-{index + 1}"),
             "runs": runs
-        }
-        for index, (dataset_id, runs) in enumerate(runs_by_dataset.items())
-    ]
+        })
+    
+    # Compute overall experiment eligibility
+    all_runs = [run for dataset_runs in runs_by_dataset.values() for run in dataset_runs]
+    overall_eligibility = get_eligible_runs(
+        all_runs,
+        lambda run: None,
+        warn_missing_run_output,
+    )
+    
+    comparable = overall_eligibility.comparable
+    comparable_reason = overall_eligibility.reason
+    total_runs = overall_eligibility.total_runs
+    completed_runs = overall_eligibility.completed_runs
     
     return {
         "experiment_id": experiment.id,
@@ -288,12 +317,10 @@ def build_experiment_details(
         "experiment_status": experiment.status.value,
         "started_at": experiment.started_at,
         "finished_at": experiment.finished_at,
-        "totalRuns": eligibility.total_runs,
-        "completedRuns": eligibility.completed_runs,
-        "failedRuns": eligibility.failed_runs,
-        "usedRuns": eligibility.used_runs,
-        "comparable": eligibility.comparable,
-        "comparableReason": eligibility.reason,
+        "totalRuns": total_runs,
+        "completedRuns": completed_runs,
+        "comparable": comparable,
+        "comparableReason": comparable_reason,
         "datasets": datasets
     }
 

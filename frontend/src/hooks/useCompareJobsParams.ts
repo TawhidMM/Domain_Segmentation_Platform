@@ -10,7 +10,7 @@ interface CompareJobsParams {
 /**
  * Parses the URL-selected experiments and their aligned access tokens.
  */
-export function useCompareJobsParams(): CompareJobsParams {
+export function useCompareExperimentParams(): CompareJobsParams {
   const [searchParams] = useSearchParams();
 
   const idsParam = searchParams.get('ids');
